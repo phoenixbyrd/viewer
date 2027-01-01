@@ -1,13 +1,17 @@
 #!/bin/bash
 # Link the Android core shared library (arm64-v8a ONLY, no desktop build):
-# upstream llcommon+llmath+llxml+llfilesystem+llmeshoptimizer+llimage+llimagej2coj
-# +llmessage+llcorehttp+llinventory+llcharacter, the
-# android/mobile modules, compiled Boost, APR/APR-util, Expat and
-# meshoptimizer, into libslcore.so with --no-undefined so every symbol
-# must resolve against Android system libraries (libc/libm/libdl/liblog/
-# libc++_shared from the NDK sysroot).
-# Prereq: build-deps-arm64.sh and build-viewer-libs-arm64.sh
-#   llmath llcommon llxml llfilesystem llmeshoptimizer llimage llimagej2coj llmessage llcorehttp llinventory llcharacter
+# upstream viewer libraries (llcommon llmath llxml llfilesystem
+# llmeshoptimizer llimage llimagej2coj llmessage llcorehttp llinventory
+# llcharacter llprimitive llphysicsextensionsos llplugin llappearance
+# llaudio llrender llwindow llui), the android/mobile modules and all
+# cross-compiled deps, into libslcore.so. Extra system libraries beyond
+# libc/libm/libdl/liblog/libz are the Android GLES/EGL/android/OpenSLES
+# NEEDED entries SDL3/OpenAL/llrender require. Desktop-GL symbols that
+# GLES does not provide are reported by the audit at the end; the link
+# uses --no-undefined only if SL_NO_UNDEFINED=1 (default) — set
+# SL_NO_UNDEFINED=0 to link and list the exact missing GL symbols.
+# Prereq: build-deps-arm64.sh and build-viewer-libs-arm64.sh with all
+# libraries above.
 # Usage: ANDROID_NDK=/path/to/ndk SL_DEPS=... SL_OUT=... ./link-core-arm64.sh
 set -euo pipefail
 NDK="${ANDROID_NDK:?set ANDROID_NDK}"
@@ -32,6 +36,10 @@ done
     "$OUT/libllfilesystem.a" "$OUT/libllmeshoptimizer.a" "$OUT/libllimage.a" \
     "$OUT/libllimagej2coj.a" "$OUT/libllmessage.a" "$OUT/libllcorehttp.a" \
     "$OUT/libllinventory.a" "$OUT/libllcharacter.a" \
+    "$OUT/libllprimitive.a" "$OUT/libllphysicsextensionsos.a" \
+    "$OUT/libllplugin.a" "$OUT/libllappearance.a" \
+    "$OUT/libllaudio.a" "$OUT/libllrender.a" \
+    "$OUT/libllwindow.a" "$OUT/libllui.a" \
     "$OUT/libllmobile.a" \
   -Wl,--no-whole-archive \
   -Wl,--start-group \
@@ -47,8 +55,22 @@ done
     "$DEPS/openssl-install/lib/libssl.a" \
     "$DEPS/openssl-install/lib/libcrypto.a" \
     "$DEPS/nghttp2-build/lib/libnghttp2.a" \
+    "$DEPS/colladadom-install/lib/libcollada14dom.a" \
+    "$DEPS/libxml2-install/lib/libxml2.a" \
+    "$DEPS/minizip-ng-install/lib/libminizip.a" \
+    "$DEPS/hunspell-install/lib/libhunspell.a" \
+    "$DEPS/SDL3-install/lib/libSDL3.a" \
+    "$DEPS/freetype-install/lib/libfreetype.a" \
+    "$DEPS/freealut-install/lib/libalut.a" \
+    "$DEPS/openal-install/lib/libopenal.a" \
+    "$DEPS/libvorbis-install/lib/libvorbisfile.a" \
+    "$DEPS/libvorbis-install/lib/libvorbisenc.a" \
+    "$DEPS/libvorbis-install/lib/libvorbis.a" \
+    "$DEPS/libogg-install/lib/libogg.a" \
+    "$DEPS/libtinygltf.a" \
   -Wl,--end-group \
-  -Wl,--no-undefined -llog -lz -ldl -lm
+  $([ "${SL_NO_UNDEFINED:-1}" = 1 ] && echo -Wl,--no-undefined) \
+  -llog -lz -ldl -lm -landroid -lEGL -lGLESv3 -lGLESv2 -lGLESv1_CM -lOpenSLES
 echo "linked $OUT/libslcore.so"
 file "$OUT/libslcore.so"
 ls -lh "$OUT/libslcore.so"

@@ -48,9 +48,13 @@
 #include <glib.h>
 #endif
 
+#if !defined(ANDROID)
+// Android has no fontconfig; fallback-font lookup returns no match
+// there (system fonts are resolved through the Android font stack).
 extern "C" {
 # include "fontconfig/fontconfig.h"
 }
+#endif
 
 // not necessarily available on random SDL platforms, so #if LL_LINUX
 // for execv(), waitpid(), fork()
@@ -2051,7 +2055,7 @@ std::vector<std::string> LLWindowSDL::getDynamicFallbackFontList()
 LLFontFallbackMatch LLWindowSDL::findFallbackFontForChar(llwchar wch)
 {
     LLFontFallbackMatch result;
-#if LL_LINUX
+#if LL_LINUX && !defined(ANDROID)
     // FcInit() is idempotent, but this runs per missing codepoint, so only
     // attempt initialization once.
     static bool fc_ready = FcInit();

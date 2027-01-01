@@ -149,6 +149,7 @@ boost_srcs() { # lib -> source paths, one per line
                        "$B/libs/program_options/src/value_semantic.cpp" \
                        "$B/libs/program_options/src/variables_map.cpp";;
     json)            ls "$B"/libs/json/src/*.cpp;;
+    regex)           ls "$B"/libs/regex/src/*.cpp;;
     iostreams)       ls "$B/libs/iostreams/src/file_descriptor.cpp" \
                        "$B/libs/iostreams/src/gzip.cpp" \
                        "$B/libs/iostreams/src/mapped_file.cpp" \
@@ -165,7 +166,7 @@ boost_one() { # lib src
   fi
 }
 export B BOUT BCXX BFLAGS; export -f boost_one
-BOOST_LIBS="atomic chrono date_time filesystem url context fiber process thread random container exception program_options iostreams json"
+BOOST_LIBS="atomic chrono date_time filesystem url context fiber process thread random container exception program_options iostreams json regex"
 for lib in $BOOST_LIBS; do
   [ -f "$BOUT/libboost_$lib.a" ] && continue
   echo "building libboost_$lib.a (arm64-v8a)"
@@ -333,3 +334,228 @@ PYEOF
   touch websocketpp-0.8.2/.boost190-patched
 fi
 echo "deps ready in $DEPS (incl. openssl, nghttp2, curl, websocketpp, boost json arm64)"
+
+# --- llprimitive / llphysicsextensionsos / llrender header packages ---
+# glext, vhacd, tinygltf are "common" (platform-independent header/source)
+# autobuild packages: exact upstream archives, sha256 pinned. No desktop
+# binary is used; tinygltf/vhacd/nanosvg are header-only, glext is the
+# desktop-GL declaration headers llglheaders.h includes (linking those
+# symbols on Android is the GLES problem, tracked in the audit).
+fetch https://github.com/secondlife/3p-glext/releases/download/v2025.10.27-r1/glext-2025.10.27-common-18888617188.tar.zst \
+  glext-2025.10.27-common-18888617188.tar.zst \
+  0c7d527561daa7026e0b878c29fe0427917267d98b34e071e914e25736d1326b
+[ -d glext/include ] || { mkdir -p glext && tar --zstd -xf glext-2025.10.27-common-18888617188.tar.zst -C glext; }
+fetch https://github.com/AlchemyViewer/3p-vhacd/releases/download/v4.1.0-r2/vhacd-4.1.0-r2-common-18166921729.tar.zst \
+  vhacd-4.1.0-r2-common-18166921729.tar.zst \
+  cae25c7f0fcf8b4949459f97c2e0b24154fb20e6d8c46bd45097705e6720d060
+[ -d vhacd/include ] || { mkdir -p vhacd && tar --zstd -xf vhacd-4.1.0-r2-common-18166921729.tar.zst -C vhacd; }
+fetch https://github.com/secondlife/3p-tinygltf/releases/download/v2.9.3-r1/tinygltf-2.9.3-r1-common-10341018043.tar.zst \
+  tinygltf-2.9.3-r1-common-10341018043.tar.zst \
+  9713ec2d8e9265c1bcd7db8133942fb86abfc86bad5b5511276cb3906e448381
+[ -d tinygltf/include ] || { mkdir -p tinygltf && tar --zstd -xf tinygltf-2.9.3-r1-common-10341018043.tar.zst -C tinygltf; }
+# nanosvg (autobuild: 2022.09.27, header-only; implementation TU is
+# llrender/llfontfreetypesvg.cpp). Pinned to an upstream commit + sha256.
+mkdir -p nanosvg/include/nanosvg
+fetch https://raw.githubusercontent.com/memononen/nanosvg/239e102ec2c691f2902e20ace2ed36ee4a35cfe6/src/nanosvg.h \
+  nanosvg/include/nanosvg/nanosvg.h \
+  e34fd5d084be106cea972d19ce5d27fd96d17ba89f8d06bdceee058420c8b2b0
+fetch https://raw.githubusercontent.com/memononen/nanosvg/239e102ec2c691f2902e20ace2ed36ee4a35cfe6/src/nanosvgrast.h \
+  nanosvg/include/nanosvg/nanosvgrast.h \
+  79a9c5f4db19debf9f3a648a1589e96d92854f245a5cb4f3d823f263785234d8
+
+# libxml2 2.13.9 (autobuild.xml: 2.13.9-d53cd6f), static arm64, iconv off
+# (bionic has no libiconv), zlib from the NDK sysroot.
+fetch https://download.gnome.org/sources/libxml2/2.13/libxml2-2.13.9.tar.xz \
+  libxml2-2.13.9.tar.xz a2c9ae7b770da34860050c309f903221c67830c86e4a7e760692b803df95143a
+if [ ! -f libxml2-install/lib/libxml2.a ]; then
+  [ -d libxml2-2.13.9 ] || tar xf libxml2-2.13.9.tar.xz
+  cmake -S libxml2-2.13.9 -B libxml2-build \
+    -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$API" \
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+    -DLIBXML2_WITH_ICONV=OFF -DLIBXML2_WITH_PYTHON=OFF \
+    -DLIBXML2_WITH_TESTS=OFF -DLIBXML2_WITH_PROGRAMS=OFF \
+    -DLIBXML2_WITH_LZMA=OFF -DLIBXML2_WITH_ZLIB=ON \
+    -DCMAKE_INSTALL_PREFIX="$DEPS/libxml2-install"
+  cmake --build libxml2-build -j"${SL_JOBS:-$(nproc)}"
+  cmake --install libxml2-build
+fi
+# minizip-ng 4.0.7 (autobuild.xml: 4.0.7-r4), static arm64, compat
+# unzip.h API on (colladadom's daeZAEUncompressHandler uses unz*),
+# optional codecs off, zlib from the NDK sysroot.
+fetch https://github.com/zlib-ng/minizip-ng/archive/refs/tags/4.0.7.tar.gz \
+  minizip-ng-4.0.7.tar.gz a87f1f734f97095fe1ef0018217c149d53d0f78438bcb77af38adc21dff2dfbc
+if [ ! -f minizip-ng-install/lib/libminizip.a ]; then
+  [ -d minizip-ng-4.0.7 ] || tar xzf minizip-ng-4.0.7.tar.gz
+  cmake -S minizip-ng-4.0.7 -B minizip-ng-build \
+    -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$API" \
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+    -DMZ_COMPAT=ON -DMZ_ZLIB=ON -DMZ_BZIP2=OFF -DMZ_LZMA=OFF \
+    -DMZ_ZSTD=OFF -DMZ_LIBCOMP=OFF -DMZ_OPENSSL=OFF -DMZ_WZAES=OFF \
+    -DMZ_SIGNING=OFF -DMZ_FETCH_LIBS=OFF \
+    -DCMAKE_INSTALL_PREFIX="$DEPS/minizip-ng-install"
+  cmake --build minizip-ng-build -j"${SL_JOBS:-$(nproc)}"
+  cmake --install minizip-ng-build
+fi
+# colladadom 2.3.0-r11 (autobuild.xml: v2.3-r11; secondlife/3p-colladadom
+# tag archive), COLLADA 1.4 only, direct compilation into
+# libcollada14dom.a (its CMake wants pkg-config minizip, fiddly cross).
+# Sources mirror its CMakeLists: src/dae + LIBXML/STLDatabase/stdErr
+# modules + src/1.4/dom, DOM_INCLUDE_LIBXML.
+fetch https://github.com/secondlife/3p-colladadom/archive/refs/tags/v2.3-r11.tar.gz \
+  colladadom-v2.3-r11.tar.gz ab7abb21a445fb2c93506b7610e9fe1a2a3d6bdbbccac72814bc047dd84082da
+if [ ! -f colladadom-install/lib/libcollada14dom.a ]; then
+  [ -d 3p-colladadom-2.3-r11 ] || tar xzf colladadom-v2.3-r11.tar.gz
+  mkdir -p colladadom-install/include/collada colladadom-install/lib colladadom-obj
+  cp -r 3p-colladadom-2.3-r11/include/1.4 3p-colladadom-2.3-r11/include/dae \
+        3p-colladadom-2.3-r11/include/modules colladadom-install/include/collada/
+  cp 3p-colladadom-2.3-r11/include/dae.h 3p-colladadom-2.3-r11/include/dom.h \
+     colladadom-install/include/collada/
+  CDOM="3p-colladadom-2.3-r11"
+  for f in "$CDOM"/src/dae/*.cpp "$CDOM"/src/modules/*/*.cpp "$CDOM"/src/1.4/dom/*.cpp; do
+    obj="colladadom-obj/$(echo "$f" | sed "s|$CDOM/src/||; s|/|_|g; s|\.cpp$||").o"
+    [ -f "$obj" ] && continue
+    "$BIN/aarch64-linux-android${API}-clang++" -std=c++17 -O1 -fPIC \
+      -DDOM_INCLUDE_LIBXML -DBOOST_ALL_NO_LIB \
+      -I"$CDOM/include" -I"$CDOM/include/1.4" \
+      -I"$DEPS/libxml2-install/include/libxml2" \
+      -I"$DEPS/minizip-ng-install/include" -I"$DEPS/minizip-ng-install/include/minizip" \
+      -I"$DEPS/boost_1_90_0" \
+      -Wno-deprecated-declarations -c "$f" -o "$obj" &
+    while [ "$(jobs -r | wc -l)" -ge "${SL_JOBS:-$(nproc)}" ]; do wait -n; done
+  done
+  wait
+  "$BIN/llvm-ar" rcs colladadom-install/lib/libcollada14dom.a colladadom-obj/*.o
+fi
+# hunspell 1.7.2 (autobuild.xml libhunspell v1.7.2-r2) for llui
+# llspellcheck, static arm64, direct compilation of src/hunspell.
+fetch https://github.com/hunspell/hunspell/archive/refs/tags/v1.7.2.tar.gz \
+  hunspell-1.7.2.tar.gz 69fa312d3586c988789266eaf7ffc9861d9f6396c31fc930a014d551b59bbd6e
+if [ ! -f hunspell-install/lib/libhunspell.a ]; then
+  [ -d hunspell-1.7.2 ] || tar xzf hunspell-1.7.2.tar.gz
+  mkdir -p hunspell-install/include/hunspell hunspell-install/lib hunspell-obj
+  cp hunspell-1.7.2/src/hunspell/*.h hunspell-1.7.2/src/hunspell/*.hxx \
+     hunspell-install/include/hunspell/
+  for f in hunspell-1.7.2/src/hunspell/*.cxx; do
+    "$BIN/aarch64-linux-android${API}-clang++" -std=c++17 -O2 -fPIC \
+      -Ihunspell-1.7.2/src -DHUNSPELL_STATIC \
+      -c "$f" -o "hunspell-obj/$(basename "$f" .cxx).o"
+  done
+  "$BIN/llvm-ar" rcs hunspell-install/lib/libhunspell.a hunspell-obj/*.o
+fi
+echo "deps ready in $DEPS (incl. glext/vhacd/tinygltf/nanosvg headers, libxml2, minizip-ng, colladadom, hunspell arm64)"
+
+# --- SDL3 / FreeType / audio deps ---
+# ANDROID_STL=c++_shared to match the viewer link (libslcore.so links
+# libc++_shared); mixing c++_static deps into it is the known risk.
+CMAKE_ANDROID="-DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake"
+CMAKE_ANDROID="$CMAKE_ANDROID -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API"
+CMAKE_ANDROID="$CMAKE_ANDROID -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release"
+CMAKE_ANDROID="$CMAKE_ANDROID -DCMAKE_POSITION_INDEPENDENT_CODE=ON"
+# SDL3 3.2.24 (autobuild.xml: 3.2.24-r1), static. Runtime still needs
+# SDL's Java shim (org.libsdl.app.SDLActivity) in the eventual APK.
+fetch https://github.com/libsdl-org/SDL/releases/download/release-3.2.24/SDL3-3.2.24.tar.gz \
+  SDL3-3.2.24.tar.gz 81cc0fc17e5bf2c1754eeca9af9c47a76789ac5efdd165b3b91cbbe4b90bfb76
+if [ ! -f SDL3-install/lib/libSDL3.a ]; then
+  [ -d SDL3-3.2.24 ] || tar xzf SDL3-3.2.24.tar.gz
+  cmake -S SDL3-3.2.24 -B SDL3-build $CMAKE_ANDROID \
+    -DCMAKE_INSTALL_PREFIX="$DEPS/SDL3-install" \
+    -DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST_LIBRARY=OFF \
+    -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_DOCS=OFF \
+    -DSDL_INSTALL_TESTS=OFF
+  cmake --build SDL3-build -j"${SL_JOBS:-$(nproc)}"
+  cmake --install SDL3-build
+fi
+# FreeType 2.13.3 (autobuild.xml: 2.13.3-r4), static, zlib from NDK.
+fetch https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.gz \
+  freetype-2.13.3.tar.gz 5c3a8e78f7b24c20b25b54ee575d6daa40007a5f4eea2845861c3409b3021747
+if [ ! -f freetype-install/lib/libfreetype.a ]; then
+  [ -d freetype-2.13.3 ] || tar xzf freetype-2.13.3.tar.gz
+  cmake -S freetype-2.13.3 -B freetype-build $CMAKE_ANDROID \
+    -DCMAKE_INSTALL_PREFIX="$DEPS/freetype-install" \
+    -DBUILD_SHARED_LIBS=OFF -DFT_DISABLE_BZIP2=ON -DFT_DISABLE_PNG=ON \
+    -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_ZLIB=OFF
+  cmake --build freetype-build -j"${SL_JOBS:-$(nproc)}"
+  cmake --install freetype-build
+fi
+# libogg 1.3.5 + libvorbis 1.3.7 (autobuild.xml ogg_vorbis 1.3.5-1.3.7)
+fetch https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.gz \
+  libogg-1.3.5.tar.gz 0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664
+if [ ! -f libogg-install/lib/libogg.a ]; then
+  [ -d libogg-1.3.5 ] || tar xzf libogg-1.3.5.tar.gz
+  cmake -S libogg-1.3.5 -B libogg-build $CMAKE_ANDROID \
+    -DCMAKE_INSTALL_PREFIX="$DEPS/libogg-install" \
+    -DBUILD_SHARED_LIBS=OFF -DINSTALL_DOCS=OFF
+  cmake --build libogg-build -j"${SL_JOBS:-$(nproc)}"
+  cmake --install libogg-build
+fi
+fetch https://downloads.xiph.org/releases/vorbis/libvorbis-1.3.7.tar.gz \
+  libvorbis-1.3.7.tar.gz 0e982409a9c3fc82ee06e08205b1355e5c6aa4c36bca58146ef399621b0ce5ab
+if [ ! -f libvorbis-install/lib/libvorbis.a ]; then
+  [ -d libvorbis-1.3.7 ] || tar xzf libvorbis-1.3.7.tar.gz
+  cmake -S libvorbis-1.3.7 -B libvorbis-build $CMAKE_ANDROID \
+    -DCMAKE_INSTALL_PREFIX="$DEPS/libvorbis-install" \
+    -DCMAKE_PREFIX_PATH="$DEPS/libogg-install" \
+    -DCMAKE_FIND_ROOT_PATH="$DEPS/libogg-install" \
+    -DBUILD_SHARED_LIBS=OFF
+  cmake --build libvorbis-build -j"${SL_JOBS:-$(nproc)}"
+  cmake --install libvorbis-build
+fi
+# OpenAL Soft 1.24.2 (autobuild.xml openal 1.24.2-r1), static, OpenSL
+# backend (1.24.2 has no native AAudio; Oboe is external). OpenSL is
+# dlopen'd at runtime by default. NOTE: no ALUT in OpenAL Soft; the
+# viewer's AL/alut.h include needs freealut or a shim (see audit).
+fetch https://openal-soft.org/openal-releases/openal-soft-1.24.2.tar.bz2 \
+  openal-soft-1.24.2.tar.bz2 cd4c88c9b7311cb6785db71c0ed64f5430c9d5b3454e0158314b2ef25ace3e61
+if [ ! -f openal-install/lib/libopenal.a ]; then
+  [ -d openal-soft-1.24.2 ] || tar xjf openal-soft-1.24.2.tar.bz2
+  cmake -S openal-soft-1.24.2 -B openal-build $CMAKE_ANDROID \
+    -DCMAKE_INSTALL_PREFIX="$DEPS/openal-install" \
+    -DLIBTYPE=STATIC -DALSOFT_REQUIRE_OPENSL=ON \
+    -DALSOFT_BACKEND_OBOE=OFF -DALSOFT_UTILS=OFF \
+    -DALSOFT_EXAMPLES=OFF -DALSOFT_TESTS=OFF \
+    -DALSOFT_INSTALL_CONFIG=OFF -DALSOFT_INSTALL_HRTF_DATA=OFF \
+    -DALSOFT_INSTALL_AMBDEC_PRESETS=OFF -DALSOFT_INSTALL_EXAMPLES=OFF \
+    -DALSOFT_INSTALL_UTILS=OFF -DALSOFT_UPDATE_BUILD_VERSION=OFF
+  cmake --build openal-build -j"${SL_JOBS:-$(nproc)}"
+  cmake --install openal-build
+fi
+echo "deps ready in $DEPS (incl. SDL3, freetype, ogg, vorbis, openal arm64)"
+# freealut 1.1.0: ALUT implementation (OpenAL Soft ships none; llaudio
+# uses alutInit/alutExit/alutCreateBufferFromFile(Image)). Not an
+# autobuild pin — upstream gets ALUT from its openal package.
+fetch https://github.com/vancegroup/freealut/archive/refs/tags/freealut_1_1_0.tar.gz \
+  freealut-1.1.0.tar.gz c3880d7dbb90c7db54e1d6b88aa0a34dd9e2d828fd389be0d2cbb2632b0885dd
+if [ ! -f freealut-install/lib/libalut.a ]; then
+  [ -d freealut-freealut_1_1_0 ] || tar xzf freealut-1.1.0.tar.gz
+  # Direct compilation: freealut's CMake also builds a shared lib that
+  # links the C++ OpenAL archive without libc++ and fails; we only need
+  # the static archive + header.
+  mkdir -p freealut-install/include/AL freealut-install/lib freealut-obj
+  cp freealut-freealut_1_1_0/include/AL/alut.h freealut-install/include/AL/
+  for f in freealut-freealut_1_1_0/src/*.c; do
+    "$BIN/aarch64-linux-android${API}-clang" -O2 -fPIC \
+      -DALUT_BUILD_LIBRARY -DHAVE_STDINT_H -DHAVE_SYS_TYPES_H \
+      -DHAVE_NANOSLEEP -DHAVE_UNISTD_H -DHAVE_STAT -DHAVE_TIME_H \
+      -I"$DEPS/openal-install/include" -Ifreealut-freealut_1_1_0/include \
+      -c "$f" -o "freealut-obj/$(basename "$f" .c).o"
+  done
+  "$BIN/llvm-ar" rcs freealut-install/lib/libalut.a freealut-obj/*.o
+fi
+echo "deps ready in $DEPS (incl. freealut arm64)"
+# tinygltf implementation TU (header-only lib; upstream's implementation
+# TU is newview/gltf/llgltfloader.cpp, same defines).
+if [ ! -f libtinygltf.a ]; then
+  cat > tinygltf_impl.cpp <<'CPPEOF'
+#define TINYGLTF_IMPLEMENTATION
+#define TINYGLTF_USE_CPP14
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "tinygltf/tiny_gltf.h"
+CPPEOF
+  "$BIN/aarch64-linux-android${API}-clang++" -std=c++17 -O1 -fPIC \
+    -I"$DEPS/tinygltf/include" -c tinygltf_impl.cpp -o tinygltf_impl.o
+  "$BIN/llvm-ar" rcs libtinygltf.a tinygltf_impl.o
+fi
+echo "deps ready in $DEPS (incl. tinygltf implementation arm64)"

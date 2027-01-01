@@ -98,3 +98,22 @@ with only Android system imports unresolved. curl/OpenSSL match
 upstream's EOL pins for now and must be bumped before any public
 APK. Next: llprimitive. No APK; nothing has run on a phone. Details
 in the audit addendum (3).
+
+## Update 2027-01-01 (4): llprimitive + next libraries/deps
+
+SDL3 3.2.24, FreeType 2.13.3, libogg/libvorbis, OpenAL Soft 1.24.2
+(OpenSL backend) + freealut, libxml2, minizip-ng, colladadom 1.4,
+hunspell, glext/vhacd/tinygltf/nanosvg headers and compiled
+Boost.Regex now build for arm64-v8a from
+`android/scripts/build-deps-arm64.sh`. Upstream llprimitive 15/15,
+llphysicsextensionsos 6/6, llplugin 7/7, llappearance 16/16,
+llrender 23/23, llaudio 6/6, llwindow 12/12 (SDL backend), llui
+107/107 compile — 474 upstream TUs across 19 libraries.
+`libslcore.so` (ELF64 AArch64, 78 MB) links everything; with
+`--no-undefined` exactly 4 symbols remain, all defined in newview
+(gSavedSettings, gAlphaMaskProgram, two llui functor vtables).
+Measured GLES gap: llrender direct gl* undefined 107, only 4 absent
+from GLESv3; llgl.cpp loads 668 entry points by name, 314 not GLES3
+core, most loaded-but-uncalled; 219 desktop shaders still need GLSL
+ES conversion. Next: newview, shader conversion, lifecycle/APK.
+No APK; nothing has run on a phone. Details in audit addendum (4).

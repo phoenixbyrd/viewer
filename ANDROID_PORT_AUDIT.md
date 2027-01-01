@@ -387,3 +387,86 @@ now done). Ranked blockers after that: remaining third-party libs
 219 shaders, llui/newview, CEF→WebView, Havok/KDU proprietary,
 lifecycle/surface model, mobile screens, then an APK. No APK exists;
 nothing has run on a phone.
+
+---
+
+## Addendum 2027-01-01 (4): llprimitive + next libraries/deps
+
+Android only — no desktop target was built. James: "Yes, keep building
+— llprimitive and the next libraries/deps."
+
+Toolchain incident, recorded for reproducibility: the installed NDK's
+`clang-19` binary vanished mid-session (dangling symlink, wrapper exit
+127) and /tmp is a 512M tmpfs that filled during the re-download. A
+fresh NDK r28c (same revision 28.2.13676358, clang 19.0.1) was
+downloaded from dl.google.com (sha256
+dfb20d396df28ca02a8c708314b814a4d961dc9074f9a161932746f815aa552f) and
+used for everything below. Scripts take ANDROID_NDK from the
+environment, so this changes no committed configuration.
+
+New third-party deps in `android/scripts/build-deps-arm64.sh` (pinned,
+sha256-verified, versions matching `autobuild.xml`):
+- Header/source "common" autobuild packages, exact upstream archives:
+  glext 2025.10.27 (desktop-GL declaration headers), vhacd 4.1.0-r2,
+  tinygltf 2.9.3-r1 (bundled nlohmann json + stb). nanosvg headers
+  pinned to an upstream commit (implementation TU is
+  llrender/llfontfreetypesvg.cpp).
+- libxml2 2.13.9 static (iconv off — bionic has no libiconv; zlib from
+  NDK sysroot), minizip-ng 4.0.7 static (compat unzip.h API on,
+  optional codecs off), colladadom 2.3.0-r11 COLLADA 1.4 direct-compiled
+  (206 TUs: src/dae + LIBXML/STLDatabase/stdErr modules + src/1.4/dom,
+  DOM_INCLUDE_LIBXML) into libcollada14dom.a, hunspell 1.7.2 static
+  direct-compiled, compiled Boost.Regex (16th compiled Boost library;
+  lldaeloader includes boost/regex.hpp).
+- SDL3 3.2.24 static (official Android CMake support; runtime still
+  needs SDL's Java shim org.libsdl.app.SDLActivity in the eventual
+  APK), FreeType 2.13.3 static, libogg 1.3.5 + libvorbis 1.3.7 static,
+  OpenAL Soft 1.24.2 static with the OpenSL backend (1.24.2 has no
+  native AAudio; Oboe is external; OpenSL is dlopen'd at runtime), and
+  freealut 1.1.0 direct-compiled (OpenAL Soft ships no ALUT; llaudio
+  uses alutInit/alutExit/alutCreateBufferFromFile(Image)). CMake deps
+  use ANDROID_STL=c++_shared to match the viewer link.
+
+Upstream viewer libraries now compiling for arm64-v8a (NDK 28.2,
+C++20, -fPIC, LL_SDL_WINDOW=1 for the SDL backend): previous 282 TUs
+plus llprimitive 15/15, llphysicsextensionsos 6/6, llplugin 7/7,
+llappearance 16/16, llrender 23/23, llaudio 6/6, llwindow 12/12
+(desktop mac/win/X11/Mesa backends excluded, SDL backend compiled),
+llui 107/107 — 474 upstream translation units across 19 libraries, plus `android/mobile/`. Android-isolated fixes: llpluginsharedmemory
+file-backed mmap under ANDROID (bionic has no shm_open/shm_unlink;
+segment file under $TMPDIR, same cross-process semantics),
+llwindowsdl fontconfig guarded out on Android (fallback-font lookup
+returns no match; Android font stack is the eventual source),
+llgamecontrol includes lldefs.h for llmin/llmax (normally via
+precompiled header; harmless on desktop).
+
+GL/GLES blocker, measured: llrender's direct undefined gl* symbols
+number 107, of which only 4 are absent from GLESv3 core:
+glDrawBuffer, glGetCompressedTexImage, glGetQueryObjectui64v,
+glGetTexImage. But llgl.cpp also loads 668 entry points by name via
+SDL_GL_GetProcAddress, 314 of which are not GLES3 core (DSA, compute,
+1D textures, named-framebuffer, etc.). Most are loaded-but-uncalled in
+the libraries compiled so far; the called-and-missing set in
+llrender/llui/llappearance is the 4 above, plus glPolygonMode called
+from newview (wireframe). The real GLES work is therefore: null-check
+or stub the loaded-but-absent pointers, replace the 4+1 called
+functions, and convert 219 desktop GLSL shaders to GLSL ES — the
+shader conversion remains the large piece. SDL3 itself references 57
+GLES gl* symbols, all satisfied by libGLESv1_CM/libGLESv2/libGLESv3.
+
+**Link:** `libslcore.so` (ELF64 AArch64, 78 MB unstripped) links all
+19 viewer libraries + mobile modules (whole-archive) + every dep above.
+With `-Wl,--no-undefined` it fails on exactly 4 symbols, all defined in
+newview, which is the next stage: `gSavedSettings` (llviewercontrol),
+`gAlphaMaskProgram` (llviewershadermgr), and the vtables for
+`LLSelectFirstFilteredItem`/`LLOpenFilteredFolders`
+(llinventoryfunctions). No other undefined symbols: the 845 undefined
+imports are otherwise Android system libraries (libc/libc++_shared/
+libm/libdl/liblog/libz/libandroid/libEGL/libGLESv3/libGLESv2/
+libGLESv1_CM/libOpenSLES NEEDED set). `SL_NO_UNDEFINED=0` in
+link-core-arm64.sh links it for audit purposes.
+
+Next: newview (685 TUs; needs llwebrtc/WebRTC, CEF/Dullahan media
+replacement, Havok/KDU proprietary fallbacks), GLES shader conversion,
+Android lifecycle/surface + SDL Java shim + APK packaging, mobile
+screens. No APK exists; nothing has run on a phone.

@@ -35,6 +35,7 @@
 #include "SDL3/SDL_joystick.h"
 
 #include "indra_constants.h"
+#include "lldefs.h" // llmin/llmax (normally via precompiled header)
 #include "llfile.h"
 #include "llformat.h"
 #include "llgamecontroltranslator.h"

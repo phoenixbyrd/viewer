@@ -249,6 +249,34 @@ bool LLPluginSharedMemory::detach(void)
 #elif USE_SHM_OPEN_SHARED_MEMORY
 // MARK: shm_open/mmap implementation
 
+#if defined(ANDROID)
+// Bionic has no shm_open()/shm_unlink(). Back the segment with a regular
+// file under $TMPDIR (the app cache dir on Android) and mmap it MAP_SHARED,
+// which gives the same cross-process semantics for the plugin child.
+#include <stdlib.h>
+#include <unistd.h>
+static std::string ll_android_shm_path(const std::string& name)
+{
+    const char* tmpdir = ::getenv("TMPDIR");
+    std::string path = (tmpdir && *tmpdir) ? tmpdir : "/tmp";
+    path += name; // name already begins with '/'
+    return path;
+}
+static int ll_android_shm_open(const char* name, int oflag, mode_t mode)
+{
+    return ::open(ll_android_shm_path(name).c_str(), oflag, mode);
+}
+static int ll_android_shm_unlink(const char* name)
+{
+    return ::unlink(ll_android_shm_path(name).c_str());
+}
+#define LL_SHM_OPEN ll_android_shm_open
+#define LL_SHM_UNLINK ll_android_shm_unlink
+#else
+#define LL_SHM_OPEN ::shm_open
+#define LL_SHM_UNLINK ::shm_unlink
+#endif
+
 LLPluginSharedMemoryPlatformImpl::LLPluginSharedMemoryPlatformImpl()
 {
     mSharedMemoryFD = -1;
@@ -306,7 +334,7 @@ bool LLPluginSharedMemory::unlink(void)
 {
     if(!mName.empty())
     {
-        if(::shm_unlink(mName.c_str()) == -1)
+        if(LL_SHM_UNLINK(mName.c_str()) == -1)
         {
             return false;
         }
@@ -325,7 +353,7 @@ bool LLPluginSharedMemory::create(size_t size)
     // Preemptive unlink, just in case something didn't get cleaned up.
     unlink();
 
-    mImpl->mSharedMemoryFD = ::shm_open(mName.c_str(), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR);
+    mImpl->mSharedMemoryFD = LL_SHM_OPEN(mName.c_str(), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR);
     if(mImpl->mSharedMemoryFD == -1)
     {
         return false;
@@ -356,7 +384,7 @@ bool LLPluginSharedMemory::attach(const std::string &name, size_t size)
     mName = name;
     mSize = size;
 
-    mImpl->mSharedMemoryFD = ::shm_open(mName.c_str(), O_RDWR, S_IRUSR | S_IWUSR);
+    mImpl->mSharedMemoryFD = LL_SHM_OPEN(mName.c_str(), O_RDWR, S_IRUSR | S_IWUSR);
     if(mImpl->mSharedMemoryFD == -1)
     {
         return false;
