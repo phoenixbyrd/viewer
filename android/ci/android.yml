@@ -1,0 +1,56 @@
+# Android mobile modules CI.
+#
+# NOTE: this file lives in android/ci/ because the fork owner's token
+# lacks the `workflow` scope needed to push .github/workflows/. Move it
+# to .github/workflows/android.yml (with a workflow-scoped token) to
+# activate. It builds and tests the portable mobile modules and
+# cross-compiles them for arm64-v8a. It does NOT build the viewer or
+# produce an APK yet — see ANDROID_PORT_AUDIT.md for why, and the roadmap
+# steps that must land first. Do not add an APK step until a genuine
+# viewer build exists.
+name: Android (mobile modules)
+
+on:
+  push:
+    branches: [android/mobile-port]
+  pull_request:
+    branches: [android/mobile-port]
+  workflow_dispatch:
+
+jobs:
+  mobile-modules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host unit tests (layout / touch / graphics)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -O2 -o /tmp/test_mobile \
+            android/mobile/tests/test_mobile.cpp \
+            android/mobile/llmobilelayout.cpp \
+            android/mobile/llmobiletouch.cpp \
+            android/mobile/llmobilegraphics.cpp
+          /tmp/test_mobile
+
+      - name: Set up Android NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK
+        run: sdkmanager "ndk;28.2.13676358"
+
+      - name: Cross-compile mobile modules for arm64-v8a
+        run: |
+          NDK="$ANDROID_SDK_ROOT/ndk/28.2.13676358"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++" \
+            --target=aarch64-linux-android26 -std=c++17 -Wall -Wextra \
+            -O2 -fPIC -shared -o /tmp/libllmobile.so \
+            android/mobile/llmobilelayout.cpp \
+            android/mobile/llmobiletouch.cpp \
+            android/mobile/llmobilegraphics.cpp
+          file /tmp/libllmobile.so
+
+      - name: Upload arm64 module library (not an APK)
+        uses: actions/upload-artifact@v4
+        with:
+          name: libllmobile-arm64-v8a
+          path: /tmp/libllmobile.so

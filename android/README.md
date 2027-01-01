@@ -1,0 +1,62 @@
+# Second Life Viewer — Android port (`android/mobile-port`)
+
+A genuine mobile adaptation of the C++ viewer, built in stages. Read
+[`../ANDROID_PORT_AUDIT.md`](../ANDROID_PORT_AUDIT.md) first: it documents
+why there is no viewer APK yet (zero Android support upstream, ~40
+desktop-only third-party libraries, desktop OpenGL/GLSL, CEF media,
+proprietary Havok/KDU) and the ranked roadmap.
+
+## What exists on this branch today
+
+- `ANDROID_PORT_AUDIT.md` — full source audit with evidence and roadmap.
+- `android/mobile/` — portable C++17 mobile modules with host unit tests:
+  - `llmobilelayout.*` — centralized responsive layout manager (dp
+    geometry, insets/cutout/keyboard, bottom-bar vs rail navigation,
+    bottom-sheet vs side-panel, joystick/action-cluster placement).
+  - `llmobiletouch.*` — multitouch controller: analog virtual joystick
+    (fixed/floating, dead zone, run band), camera drag, pinch zoom,
+    tap/long-press, contextual action buttons, strict pointer ownership.
+  - `llmobilegraphics.*` — Battery Saver/Low/Balanced/High/Ultra presets
+    mapped to real viewer settings.
+  - `tests/test_mobile.cpp` — 68 checks: layout at phone/foldable/tablet
+    sizes in both orientations, keyboard inset, gesture ownership,
+    pinch-no-tap, cancel-stops-movement, simultaneous
+    joystick+camera+button.
+- `android/docs/MOBILE_UI_DESIGN.md` — how every mobile control maps onto
+  existing viewer APIs (`LLAgent`, `LLAgentCamera`, `LLViewerJoystick`,
+  picking, inventory/chat/people systems).
+- `android/ci/android.yml` — GitHub Actions workflow for the Android
+  modules (host tests + arm64-v8a cross-compile). It lives here rather
+  than `.github/workflows/` because the fork owner's token lacks the
+  `workflow` scope; move it to `.github/workflows/android.yml` with a
+  workflow-scoped token to activate it. It deliberately does **not**
+  claim to build the viewer or produce an APK.
+
+## Verified so far (host + cross-compile, not on a phone)
+
+```sh
+# Host tests
+g++ -std=c++17 -Wall -Wextra -O2 -o /tmp/test_mobile \
+  android/mobile/tests/test_mobile.cpp android/mobile/llmobilelayout.cpp \
+  android/mobile/llmobiletouch.cpp android/mobile/llmobilegraphics.cpp
+/tmp/test_mobile        # 68 checks, 0 failures
+
+# arm64-v8a cross-compile of the mobile modules (NDK 28.2)
+$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++ \
+  --target=aarch64-linux-android26 -std=c++17 -fPIC -shared \
+  -o libllmobile.so android/mobile/llmobile*.cpp
+# -> ELF64 AArch64 shared library
+```
+
+These modules are new code written for the port. **No upstream viewer
+code has been compiled for Android yet**, and no APK exists. The next
+roadmap steps (cross-compiling the third-party dependency set, SDL3-
+Android window backend, GLES/GLSL-ES shader path) are in the audit.
+
+## Rules for this branch
+
+- Desktop builds stay untouched; Android changes are additive and
+  isolated under `android/` or behind `ANDROID` CMake conditions.
+- No placeholder controls, no shell/launcher APK pretending to be the
+  viewer, no feature claimed working without a test or a device check.
+- No secrets, keystores, passwords, or APKs are committed.

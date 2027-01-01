@@ -1,0 +1,229 @@
+# Second Life Viewer — Android Port Audit
+
+Branch: `android/mobile-port` (fork of `secondlife/viewer`, base `develop`
+@ `c52f3f03fe68781f0bf45573faeffe91015af124`, viewer version 26.5.0 per
+`indra/newview/VIEWER_VERSION.txt`).
+
+This audit is evidence-based: every claim below was checked against the
+tree at that commit. Numbers are from the actual source, not estimates.
+
+## Headline findings
+
+- **Zero Android support exists.** `grep -ri android` over `indra/cmake`,
+  `indra/CMakeLists.txt`, and all C++ sources (`__ANDROID__`/`ANDROID`)
+  returns nothing. `autobuild.xml` contains 0 occurrences of "android";
+  its only platforms are `windows64` (73 package entries), `darwin64` (74),
+  and `linux64` (64). No third-party package has an Android/arm64 build.
+- **Scale:** 3,003 C/C++/ObjC/shader files, **1,239,957 lines** under
+  `indra/`. Largest: `newview` 745,091 LOC / 1,654 files, `llui` 98,965,
+  `llcommon` 97,196, `llmessage` 63,735, `llmath` 34,983, `llrender`
+  27,634, `llwindow` 25,457.
+- **Desktop OpenGL, not ES.** 682 direct `gl*()` call sites (150 distinct
+  functions); most rendering goes through `llrender` (`llgl.cpp`,
+  `llvertexbuffer.cpp`, `llrendertarget.cpp`). Shaders (219 `.glsl` files
+  under `indra/newview/app_settings/shaders/{class1,class2,class3}`) get a
+  desktop `#version` injected by `indra/llrender/llshadermgr.cpp`:
+  **420 / 400 / 330 / 150 / 140** depending on capability. Android offers
+  OpenGL ES 3.0/3.1/3.2 (GLSL ES 3.00/3.10/3.20) — every shader needs a
+  GLSL ES path, and desktop-only features in use include
+  `glPolygonMode` (39 sites, no ES equivalent), `glLogicOp`,
+  `glGetTexImage` (7), multisample renderbuffers, and compute dispatch
+  (`glDispatchCompute`/`glMemoryBarrier`, ES 3.1+ only).
+- **No touch input anywhere.** `LLView` (`indra/llui/llview.h`) exposes
+  only `handleMouseDown/handleHover/handleScrollWheel/handleKey`. The only
+  "touch" in `llwindow` is a gamepad touchpad button enum. A multitouch
+  layer must be built new (started in `android/mobile/`, see below).
+- **SDL3 is the one bright spot.** Linux already has an SDL window backend
+  (`indra/llwindow/llwindowsdl.cpp`, `llsdl.cpp`, `llkeyboardsdl.cpp`;
+  `indra/cmake/SDL3.cmake`, `USE_SDL_WINDOW`). SDL3 itself supports
+  Android, so the window/input/event backend has a credible path — but
+  the autobuild SDL3 package ships no Android build, and the SDL backend
+  currently assumes a desktop GL context and mouse/keyboard.
+
+## 1. Current architecture
+
+- **Startup/lifecycle:** per-OS app classes — `LLAppViewerWin32`
+  (`wWinMain`, `llappviewerwin32.cpp`), `LLAppViewerMacOSX` (`main`,
+  `llappviewermacosx.cpp`), `LLAppViewerLinux` (`llappviewerlinux.cpp`,
+  includes `SDL3/SDL_main.h`, pumps a GLib main context). Shared logic in
+  `LLAppViewer` (`llappviewer.cpp`) and the startup state machine in
+  `llstartup.cpp`. There is no pause/resume/surface-loss concept: the
+  process owns its window for its whole life.
+- **Windowing/GL context:** `indra/llwindow/` has Win32, macOS (ObjC),
+  SDL, headless, and Mesa-headless backends behind `LLWindow`
+  (`llwindow.h`) + `LLWindowCallbacks`. GL headers are selected in
+  `indra/llrender/llglheaders.h`: `GL/glcorearb.h` (+ `wglext.h`/`glx.h`/
+  EGL for Wayland) on Windows/Linux/SDL, `<OpenGL/gl3.h>` on macOS.
+  Function pointers are loaded manually (`LL_GL_FUNC_POINTER`).
+- **Input:** `LLKeyboard` per-OS subclasses, `LLMouseHandler`,
+  `LLGameControl` (gamepads), NDOF/SpaceNavigator via
+  `LLViewerJoystick` (`llviewerjoystick.cpp`, DirectInput on Windows).
+- **Camera/agent:** `LLAgent` (`llagent.h`: `moveAt/moveLeft/moveUp`
+  taking discrete `S32` direction, `setFlying/toggleFlying`, `sitDown/
+  standUp`, `setRunning/clearRunning`, `sendWalkRun`), `LLAgentCamera`
+  (`llagentcamera.h`: `changeCameraToMouselook/ThirdPerson/Follow`,
+  `resetCamera`, `cameraOrbitAround/Over/In`, `cameraZoomIn(factor)`,
+  `setCameraZoomFraction`, `handleScrollWheel`), `LLViewerJoystick`
+  analog paths (`agentPush/agentSlide/agentFly(F32)`, `agentJump`,
+  `agentYaw/agentPitch`) — the natural sink for a virtual joystick.
+- **UI:** `llui` (233 files) — `LLView`/`LLPanel`/`LLFloater`/
+  `LLFloaterReg`, XUI XML layouts: **4,946 XML files** under
+  `indra/newview/skins/` (540 in `default/xui/en` alone), all laid out in
+  absolute desktop pixels for mouse hover/click. `llfloaterimcontainer`,
+  `llfloaterimnearbychat`, `llinventorypanel`, `llappearancemgr`,
+  `llagentwearables`, world map, etc. are desktop floaters.
+- **Login/auth:** `llloginhandler.cpp`, `lllogininstance.cpp`, startup
+  state machine in `llstartup.cpp`; credentials handled in-viewer (no
+  platform keychain abstraction found for Android to plug into).
+- **Chat/IM:** `llfloaterimcontainer/llfloaterimsession/
+  llfloaterimnearbychat`, `llchathistory`, `groupchatlistener` — logic is
+  platform-neutral; presentation is floater-based.
+- **Voice:** WebRTC-based (`indra/llwebrtc/`, `llvoicewebrtc_*` in
+  newview; no Vivox). The `webrtc` autobuild package has no Android
+  build; WebRTC upstream does support Android, so this is a rebuild, not
+  a rewrite.
+- **Embedded browser/media:** CEF via Dullahan (`dullahan` autobuild
+  package, CEF 139; `indra/media_plugins/cef/`), plus GStreamer and
+  libVLC media plugins, all loaded as separate plugin processes
+  (`indra/llplugin/`). CEF has no Android build in this form; Android
+  WebView is the replacement path. Plugin-process architecture itself
+  does not map to Android's app sandbox.
+- **Audio:** OpenAL (`llaudioengine_openal.cpp`) + Vorbis; `openal`
+  autobuild package is desktop-only. OpenAL Soft does build for Android.
+- **Textures/mesh:** `llimage` + OpenJPEG (`llimagej2coj`) and
+  proprietary KDU (`llkdu`, `kdu` package) for JPEG2000; mesh via
+  `llmeshrepository.cpp`, meshoptimizer, mikktspace, tinyglTF.
+- **Networking:** `llmessage` (UDP circuit protocol: `llcircuit.cpp`,
+  `LLMessageSystem`), `llcorehttp` over libcurl/nghttp2/OpenSSL. Logic is
+  portable; the prebuilt libraries are not.
+- **Physics:** Havok (`havok-source` package, proprietary, desktop
+  binaries via private release assets) + `llphysicsextensionsos`.
+  Havok on Android arm64 is a licensing/build question for Linden Lab,
+  not something a fork can produce.
+- **Crash reporting / extras:** BugSplat, Discord SDK, Velopack updater,
+  NVAPI, OpenXR, Tracy — all desktop-only autobuild packages.
+- **SIMD:** x86 intrinsics in 13 files (`llmath/llsimdmath.h`,
+  `llvector4a`, `llmatrix4a`, …) but `indra/cmake/SSE2NEON.cmake` and
+  NEON paths in `llmemory.h`/`llsimdmath.h` already exist (macOS arm64),
+  so arm64 math is largely solved.
+- **Build:** CMake driven by autobuild prebuilt packages
+  (`autobuild.xml`, `indra/cmake/Prebuilt.cmake`,
+  `FindAutobuild.cmake`); platform selection in
+  `indra/cmake/Variables.cmake` knows only Windows/Linux/Darwin
+  (`CMAKE_SYSTEM_NAME` matches). Platform ifdefs in sources:
+  `LL_WINDOWS` 515 occurrences/173 files, `LL_DARWIN` 229/94,
+  `LL_LINUX` 138/60. CI (`.github/workflows/build.yaml`) builds
+  Linux/Windows/macOS via autobuild; no Android job.
+
+## 2. Android compatibility problems
+
+1. No Android platform in CMake (`Variables.cmake`, `00-Common.cmake`),
+   no NDK toolchain integration, no APK packaging.
+2. No Android builds of ~40 autobuild packages (boost, curl, openssl,
+   nghttp2, expat, freetype, libpng, libjpeg-turbo, openjpeg, SDL3,
+   openal, ogg_vorbis, hunspell, libxml2, glm, meshoptimizer, …).
+3. Desktop OpenGL 3.3–4.2 + GLSL 140–420 vs OpenGL ES 3.x / GLSL ES;
+   `glPolygonMode` and other desktop-only calls; deferred renderer
+   (class2/class3 shaders, SMAA, CAS, reflection probes) assumes desktop
+   GPU budgets.
+4. CEF/Dullahan + plugin-process media architecture cannot run as-is.
+5. Havok and KDU are proprietary desktop binaries.
+6. Window/lifecycle model assumes a permanent desktop window, mouse
+   hover, keyboard; no surface destroy/recreate, pause/resume, back
+   button, IME, cutout, or density handling.
+7. XUI layouts are absolute-pixel desktop floaters (4,946 XML files);
+   unusable at phone size/touch targets without a new presentation layer.
+8. Filesystem assumptions (install dir, user dir, cache) need scoped
+   storage mapping; credential storage needs Android Keystore.
+9. BugSplat/Discord/Velopack/NVAPI/OpenXR have no Android equivalents in
+   tree (each needs removal-behind-abstraction or replacement).
+
+## 3. Required platform-specific implementations
+
+- `LLWindow` Android backend (via SDL3-Android or direct
+  `ANativeWindow`+EGL), surface lifecycle, EGL context creation with
+  ES 3.x, density/cutout/inset reporting.
+- `LLAppViewerAndroid` lifecycle: pause rendering on background, GL
+  resource invalidation/recreation on surface loss, session preservation,
+  audio focus, network-change handling.
+- Touch input layer feeding existing agent/camera/picking APIs
+  (started: `android/mobile/llmobiletouch.*`).
+- Responsive mobile presentation layer over existing systems
+  (started: `android/mobile/llmobilelayout.*`; design in
+  `android/docs/MOBILE_UI_DESIGN.md`).
+- WebView-backed media/browser replacement behind the existing
+  `LLViewerMedia`/`llplugin` interfaces, or a documented no-browser mode.
+- Android filesystem paths (app-specific storage), Keystore-backed
+  credential storage, scoped-storage-safe cache.
+- OpenAL Soft Android audio backend (existing `llaudio` OpenAL code).
+
+## 4. Dependencies requiring replacement or adaptation
+
+| Dependency | Android status | Path |
+|---|---|---|
+| SDL3 | Supports Android upstream; no autobuild pkg | Build SDL3 for arm64-v8a, use SDL window backend |
+| boost/curl/openssl/nghttp2/expat/freetype/png/jpeg/openjpeg/hunspell/libxml2/glm/meshoptimizer/mikktspace/tinygltf/xxhash/zlib-ng/minizip-ng/archive/apr | All build for Android upstream | Cross-compile each for arm64-v8a (the bulk of Phase 2) |
+| OpenAL / ogg_vorbis | OpenAL Soft supports Android | Cross-compile |
+| WebRTC (voice) | Supports Android upstream | Cross-compile (large) |
+| Dullahan/CEF | No Android form here | Replace with Android WebView behind media interface |
+| GStreamer/libVLC plugins | Plugin-process model incompatible | Replace with MediaPlayer/ExoPlayer-style backend or drop behind abstraction |
+| Havok | Proprietary, desktop binaries | **Blocker** — needs Linden Lab Android build or physics-extensions-only fallback |
+| KDU (JPEG2000) | Proprietary | Fall back to OpenJPEG path (`llimagej2coj` exists) |
+| BugSplat | Desktop crash reporting | Replace (e.g. native crash capture) or disable on Android |
+| Discord SDK / Velopack / NVAPI / OpenXR / Tracy / libndofdev | Desktop-only | Compile out behind platform conditions on Android |
+
+## 5. Proposed Android architecture
+
+- Keep the C++ viewer core; add an isolated `android/` tree (this branch)
+  containing: Gradle/CMake Android project, the mobile presentation +
+  touch modules (`android/mobile/`), and platform glue. Desktop build
+  files change only additively behind `ANDROID` CMake conditions.
+- Window/input/events via SDL3-Android reusing `llwindowsdl.cpp` where
+  possible; EGL/GLES3 context; shader manager gains a GLSL ES 3.00 path
+  with class1 shaders first (forward renderer), deferred features gated
+  by graphics presets (`android/mobile/llmobilegraphics.*`).
+- Mobile UI is a presentation layer over existing systems (chat,
+  inventory, people, map, appearance), not a rewrite of them; navigation
+  World/People/Chat/Inventory/Profile with bottom bar (compact portrait)
+  or rail (landscape/tablet).
+- Touch controls map onto `LLViewerJoystick::agentPush/agentSlide`,
+  `LLAgent` run/fly/sit, `LLAgentCamera` orbit/zoom, and existing
+  picking (`LLToolObjPicker`) — no parallel movement system.
+
+## 6. Build blockers (ranked)
+
+1. **~40 third-party libraries have no Android builds** — each must be
+   cross-compiled for arm64-v8a and wired into autobuild/CMake. This is
+   the critical path; nothing links until the core set (boost, curl,
+   openssl, expat, freetype, png/jpeg, SDL3, OpenAL) exists.
+2. **Desktop GL → GLES + 219 shaders → GLSL ES.** Mechanical in places,
+   but the deferred pipeline (SMAA/CAS/probes/shadows) needs real
+   rework and phone-GPU budgeting.
+3. **Havok** (proprietary) — cannot be produced by this fork.
+4. **CEF/Dullahan media** — replacement required (WebView).
+5. **Lifecycle/surface model** — viewer assumes permanent window/GL
+   context; Android destroys surfaces routinely.
+6. **XUI desktop UI** — 4,946 layout files; mobile presentation layer is
+   a large surface even reusing all logic underneath.
+
+## 7. Implementation roadmap
+
+1. ✅ Audit (this document). ✅ Fork + `android/mobile-port` branch.
+2. ✅ Portable mobile modules with host tests: responsive layout
+   manager, multitouch controller (joystick/camera/pinch/tap/long-press/
+   contextual actions), graphics presets mapped to real settings
+   (`android/mobile/`, 68 host checks passing; arm64-v8a cross-compile
+   verified with NDK 28.2 — these modules only, **not** the viewer).
+3. Cross-compile core dependencies for arm64-v8a; add `ANDROID` platform
+   to CMake; get `llcommon`/`llmath`/`llmessage` compiling.
+4. SDL3-Android window backend + EGL/GLES3 context + GLSL ES shader path
+   (class1 first); first pixels.
+5. Lifecycle (pause/resume/surface loss), filesystem, Keystore creds.
+6. Login → world entry on device; touch controls wired to agent/camera.
+7. Mobile presentation for chat/inventory/people/map/appearance/settings.
+8. Media replacement (WebView), voice (WebRTC Android), audio focus.
+9. Graphics presets wired + thermal/memory behavior; QA on phones/tablets.
+
+**Honest status:** there is no Android APK of the viewer yet, and none
+can exist until roadmap steps 3–4 land. Anything claiming otherwise
+would be a shell, which this port explicitly refuses to ship.
