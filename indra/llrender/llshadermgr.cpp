@@ -32,6 +32,9 @@
 #include "llsdutil.h"
 #include "llsdserialize.h"
 #include "hbxxh.h"
+#ifdef ANDROID
+#include "llgles.h"
+#endif
 
 #if LL_DARWIN
 #include "OpenGL/OpenGL.h"
@@ -563,6 +566,17 @@ GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_lev
     S32 major_version = gGLManager.mGLSLVersionMajor;
     S32 minor_version = gGLManager.mGLSLVersionMinor;
 
+#ifdef ANDROID
+    // OpenGL ES 3.0 only: inject GLSL ES 3.00 header and translate
+    // the desktop shader body line by line (see llgles.cpp).
+    LLGLESStage gles_stage = (type == GL_VERTEX_SHADER) ? LLGLESStage::Vertex
+        : (type == GL_GEOMETRY_SHADER) ? LLGLESStage::Geometry
+        : LLGLESStage::Fragment;
+    LLGLESShaderTranslator gles_translator(gles_stage);
+    shader_code_text[shader_code_count++] = strdup(ll_gles_version_line().c_str());
+    extra_code_text[extra_code_count++] = strdup(ll_gles_extra_code(gles_stage).c_str());
+#else
+
     if (major_version == 1 && minor_version < 30)
     {
         llassert(false); // GL 3.1 or later required
@@ -615,6 +629,8 @@ GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_lev
             }
         }
     }
+
+#endif // ANDROID
 
     if (type == GL_FRAGMENT_SHADER)
     {
@@ -804,7 +820,11 @@ GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_lev
         }
         else
         {
+#ifdef ANDROID
+            shader_code_text[shader_code_count] = (GLchar *)strdup(gles_translator.translateLine((char *)buff).c_str());
+#else
             shader_code_text[shader_code_count] = (GLchar *)strdup((char *)buff);
+#endif
 
             if(flag_write_to_out_of_extra_block_area & flags)
             {
@@ -845,6 +865,13 @@ GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_lev
     }
 #endif
 
+#ifdef ANDROID
+    for (const std::string& blocker : gles_translator.blockers())
+    {
+        LL_WARNS("ShaderLoading") << "GLES3: " << filename
+            << " uses unsupported construct: " << blocker << LL_ENDL;
+    }
+#endif
     fclose(file);
 
     //create shader object

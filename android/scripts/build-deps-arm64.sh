@@ -559,3 +559,10 @@ CPPEOF
   "$BIN/llvm-ar" rcs libtinygltf.a tinygltf_impl.o
 fi
 echo "deps ready in $DEPS (incl. tinygltf implementation arm64)"
+# TinyEXR 1.0.9 (autobuild.xml: tinyexr 1.0.9-5e8947c) header-only;
+# newview/llreflectionmapmanager.cpp compiles it with
+# TINYEXR_IMPLEMENTATION + TINYEXR_USE_MINIZ=0 (system zlib).
+mkdir -p tinyexr
+[ -f tinyexr/tinyexr.h ] || curl -fL -o tinyexr/tinyexr.h \
+  https://raw.githubusercontent.com/syoyo/tinyexr/v1.0.9/tinyexr.h
+echo "deps ready in $DEPS (incl. tinyexr header)"

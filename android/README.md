@@ -117,3 +117,19 @@ from GLESv3; llgl.cpp loads 668 entry points by name, 314 not GLES3
 core, most loaded-but-uncalled; 219 desktop shaders still need GLSL
 ES conversion. Next: newview, shader conversion, lifecycle/APK.
 No APK; nothing has run on a phone. Details in audit addendum (4).
+
+## Update 2027-01-01 (5): first APK — "Second Life"
+
+newview 683/683 + login compile for arm64-v8a; GLES3 shims +
+GLSL ES shader translator (214/219 clean); voice/media/physics
+fallbacks behind real interfaces (android/fallbacks/FALLBACKS.md).
+`libmain.so` (71 MB stripped) links `--no-undefined`, SDL_main
+exported. APK `secondlife-viewer.apk` (103,478,450 bytes, sha256
+d6581389…ee5a6): com.james.secondlifeviewer, 26.5.0-android1
+(code 1), minSdk 26/target 34, arm64-v8a, label "Second Life",
+icon from indra/newview/icons/release/secondlife_1024.png,
+viewer-data.zip (6,377 files) extracted on first run, signed
+v2+v3 with a keystore outside the repo. Nothing has run on a
+phone yet — install/launch/login/render/touch are the phone
+verdict. Details in audit addendum (5) and
+android/docs/PACKAGING.md.

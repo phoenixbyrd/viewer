@@ -292,6 +292,15 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
     SDL_GLContextFlag context_flags{};
+#ifdef ANDROID
+    // Android GPUs expose OpenGL ES only. Request an ES 3.0 context
+    // explicitly: without the profile mask SDL/EGL may hand back an
+    // ES 2.0 context, on which none of the viewer's shaders compile.
+    // (sGLCoreProfile desktop core-profile request does not apply.)
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#else
     if(LLRender::sGLCoreProfile)
     {
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
@@ -302,6 +311,7 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
 #endif
     }
 
+#endif // ANDROID
     if (gDebugGL)
     {
         context_flags |= SDL_GL_CONTEXT_DEBUG_FLAG;
@@ -353,6 +363,20 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
         return false;
     }
 
+#ifdef ANDROID
+    {
+        int profile = 0, major = 0, minor = 0;
+        SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &profile);
+        SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, &major);
+        SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, &minor);
+        LL_INFOS() << "Android GL context: profile=0x" << std::hex << profile << std::dec
+                   << " version=" << major << "." << minor << LL_ENDL;
+        if (profile != SDL_GL_CONTEXT_PROFILE_ES || major < 3)
+        {
+            LL_WARNS() << "Android GL context is not OpenGL ES 3.0; viewer shaders will not compile" << LL_ENDL;
+        }
+    }
+#endif
     const SDL_DisplayMode* displayMode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(mWindow));
     if(displayMode)
     {
@@ -489,6 +513,12 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
 
 void* LLWindowSDL::createSharedContext()
 {
+#ifdef ANDROID
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
+#endif
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Second Life OSR Utility");
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, 1);

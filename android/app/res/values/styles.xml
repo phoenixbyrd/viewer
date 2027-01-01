@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fullscreen, no title bar: SDL owns the surface. The dark window
+         background is what shows during first-run asset extraction,
+         before the native viewer draws its first frame. -->
+    <style name="AppTheme" parent="android:Theme.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">#101418</item>
+    </style>
+</resources>

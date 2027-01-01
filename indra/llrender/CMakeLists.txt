@@ -19,6 +19,7 @@ set(llrender_SOURCE_FILES
     llfontvertexbuffer.cpp
     llfontregistry.cpp
     llgl.cpp
+    llgles.cpp
     llglslshader.cpp
     llgltexture.cpp
     llimagegl.cpp
@@ -47,6 +48,7 @@ set(llrender_HEADER_FILES
     llfontbitmapcache.h
     llfontregistry.h
     llgl.h
+    llgles.h
     llglheaders.h
     llglslshader.h
     llglstates.h

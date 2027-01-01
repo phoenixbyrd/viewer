@@ -1628,6 +1628,12 @@ bool LLWebRTCVoiceClient::startAdHocSession(const LLSD& channelInfo, bool notify
 
 bool LLWebRTCVoiceClient::isVoiceWorking() const
 {
+#if defined(ANDROID)
+    // No native WebRTC library on Android yet (see
+    // android/fallbacks/llwebrtc_android.cpp): voice is unavailable, so
+    // call/voice controls keyed off isVoiceWorking() stay disabled.
+    return false;
+#endif
     // webrtc is working if the coroutine is active in the case of
     // webrtc. WebRTC doesn't need to connect to a secondary process
     // or a login server to become active.

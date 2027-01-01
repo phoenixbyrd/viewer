@@ -1906,6 +1906,11 @@ bool LLImageGL::readBackRaw(S32 discard_level, LLImageRaw* imageraw, bool compre
     {
         glGetTexLevelParameteriv(mTarget, gl_discard, GL_TEXTURE_COMPRESSED, (GLint*)&is_compressed);
     }
+#ifdef ANDROID
+    // ES 3.0 has no glGetCompressedTexImage: read back decompressed
+    // through the glGetTexImage FBO shim instead (below).
+    is_compressed = 0;
+#endif
 
     //-----------------------------------------------------------------------------------------------
     GLenum error ;
@@ -1959,7 +1964,30 @@ bool LLImageGL::readBackRaw(S32 discard_level, LLImageRaw* imageraw, bool compre
             return false ;
         }
 
+#ifdef ANDROID
+        // mFormatPrimary may be GL_BGRA/GL_LUMINANCE, neither of
+        // which glReadPixels accepts in ES. Read RGBA (the one
+        // universally supported readback format) and deinterleave.
+        if (ncomponents == 4 && mFormatPrimary == GL_RGBA && mFormatType == GL_UNSIGNED_BYTE)
+        {
+            glGetTexImage(GL_TEXTURE_2D, gl_discard, GL_RGBA, GL_UNSIGNED_BYTE, (GLvoid*)(imageraw->getData()));
+        }
+        else
+        {
+            std::vector<U8> rgba((size_t)width * height * 4);
+            glGetTexImage(GL_TEXTURE_2D, gl_discard, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+            U8* dst = imageraw->getData();
+            for (size_t i = 0; i < (size_t)width * height; ++i)
+            {
+                for (S32 c = 0; c < ncomponents; ++c)
+                {
+                    dst[i * ncomponents + c] = rgba[i * 4 + c];
+                }
+            }
+        }
+#else
         glGetTexImage(GL_TEXTURE_2D, gl_discard, mFormatPrimary, mFormatType, (GLvoid*)(imageraw->getData()));
+#endif
         //stop_glerror();
     }
 

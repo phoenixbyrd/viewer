@@ -67,10 +67,12 @@ static const char * DBUS_SERVER = "<node name=\"/com/secondlife/ViewerAppAPI\">\
                                   "  </interface>\n"
                                   "</node>";
 
+#if LL_GLIB
 typedef struct
 {
     GObject parent;
 } ViewerAppAPI;
+#endif
 
 namespace
 {

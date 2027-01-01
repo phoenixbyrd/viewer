@@ -27,9 +27,13 @@
 #ifndef LL_LLAPPVIEWERLINUX_H
 #define LL_LLAPPVIEWERLINUX_H
 
+// Android has no glib/DBus session bus; the SLURL handler uses the
+// existing no-dbus fallback in llappviewerlinux.cpp (returns false).
+#if !defined(ANDROID)
 extern "C" {
 # include <glib.h>
 }
+#endif
 
 #ifndef LL_LLAPPVIEWER_H
 #include "llappviewer.h"

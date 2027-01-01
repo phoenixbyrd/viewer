@@ -470,3 +470,73 @@ Next: newview (685 TUs; needs llwebrtc/WebRTC, CEF/Dullahan media
 replacement, Havok/KDU proprietary fallbacks), GLES shader conversion,
 Android lifecycle/surface + SDL Java shim + APK packaging, mobile
 screens. No APK exists; nothing has run on a phone.
+
+## Addendum 2027-01-01 (5): newview + GLES + first APK
+
+Android only — no desktop target was built. James: "Keep building to
+you have an APK" and "it's name is second life and it uses second
+life icon".
+
+**newview compiles 683/683 TUs for arm64-v8a** (682 upstream:
+680 viewer_SOURCE_FILES + llappviewerlinux.cpp + llvoicewebrtc.cpp,
+incl. gltf/*.cpp; +1 Android llwebrtc fallback TU). Excluded,
+documented in build-viewer-libs-arm64.sh: llappviewermacosx.cpp,
+llappviewerwin32.cpp, llwindebug.cpp, llvelopack.cpp (platform),
+llenvadapters/llsrv/llwldaycycle + newview's llcallbacklist.cpp
+(dead upstream; llcommon's llcallbacklist.cpp is the real one and
+now compiles — the earlier global EXCLUDE had wrongly dropped it,
+found at link time). viewer_components/login (lllogin.cpp) added
+as the `login` library. Total viewer code: 19 libraries (483 TUs
+incl. new llgles.cpp) + newview 683 + login 1 + android/mobile.
+
+**Fallbacks for unavailable proprietary/desktop pieces**
+(android/fallbacks/FALLBACKS.md): voice/WebRTC unavailable through
+the real llwebrtc interface (zero devices, VOICE_STATE_CLOSED,
+voice controls disabled via isVoiceWorking()=false; no
+RECORD_AUDIO permission); CEF/VLC media absent-plugin path already
+in upstream (NoPlugin notification, version report says
+Unavailable on Android); Havok→llphysicsextensionsos,
+KDU→OpenJPEG, BugSplat/Velopack/Discord/Tracy platform-excluded.
+Known gap: generateSerialNumber hashes empty string on Android.
+
+**GLES3** (android/gles/README.md): ES version-string parse fixed
+(was 0.0, now 3.0); absent proc-loaded pointers shimmed only when
+null (glDrawBuffer→glDrawBuffers, glGetTexImage implemented via
+FBO+glReadPixels, glGetQueryObjectui64v widened, glPolygonMode
+no-op+log — wireframe renders filled, glClearDepth/glDepthRange
+f-variants, etc.); SDL requests ES 3.0 profile on Android and
+verifies the granted context; shader translator at llshadermgr
+load point emits GLSL ES 3.00 — **214/219 shaders translate
+clean**, 5 blocked and already version-gated off at GL 3.0
+(geometry stage, samplerCubeArray reflection probes, CAS).
+On-device GLSL compile is NOT proven (structural harness only).
+
+**APK**: `secondlife-viewer.apk`, 103,478,450 bytes, sha256
+d6581389b51707c60f922f23eca46064190785992901d1adcf680c2bfb1ee5a6.
+Package com.james.secondlifeviewer, versionCode 1, versionName
+26.5.0-android1, minSdk 26 / targetSdk 34, arm64-v8a only,
+label exactly "Second Life", launcher icon from the repo's own
+indra/newview/icons/release/secondlife_1024.png (mipmaps
+48–192px + adaptive icon). libmain.so 71 MB stripped (129 MB
+unstripped kept outside repo) links `--no-undefined`; 886
+undefined symbols, all Android system imports; SDL_main/SDL_AppInit
+exported. libc++_shared.so packaged beside it. viewer-data.zip
+20 MB / 6,377 files (app_settings, skins, character, fonts from
+upstream 3p-viewer-fonts archive sha1-verified + Inter variable,
+ca-bundle.crt) extracted on first run to app-specific storage;
+LLDir_Linux Android branch reads $SL_VIEWER_DATA_DIR/$TMPDIR/$HOME
+and ca-bundle from the data dir. Permissions: INTERNET +
+ACCESS_NETWORK_STATE only. Signed v2+v3, own RSA4096 keystore
+outside the repo (cert SHA-256 d008587d…6092). zipalign -P 16
+verified; resources.arsc, native libs and viewer-data.zip Stored.
+Build: android/scripts/build-apk-arm64.sh (manual aapt2/javac/d8;
+see android/docs/PACKAGING.md for the exact command).
+
+**Not proven — phone verdict required**: install, launch,
+SDL_main start, first-run extraction, login, world rendering
+(on-device shader compile, texture compression format selection
+S3TC vs ETC2/ASTC unaddressed), touch controls in the real UI
+(mobile modules compiled in but not yet wired into newview input),
+rotation/backgrounding, thermals. curl 7.54.1/OpenSSL 1.1.1w are
+EOL upstream pins and must be bumped before any public release
+beyond James's own testing.

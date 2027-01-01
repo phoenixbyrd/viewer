@@ -1081,6 +1081,242 @@ void LLGLManager::initEGL()
 }
 
 
+#ifdef ANDROID
+// ---------------------------------------------------------------------------
+// GLES3 runtime safety shims.
+//
+// The viewer loads the whole desktop GL API through
+// SDL_GL_GetProcAddress; on an OpenGL ES 3.0 context ~314 of those
+// entry points do not exist and come back null. Most are never
+// called, but a handful are (audit: glDrawBuffer, glGetTexImage,
+// glGetCompressedTexImage, glGetQueryObjectui64v in llrender,
+// glPolygonMode/glPointSize in newview). Calling through a null
+// pointer would crash, so after initExtensions() we replace every
+// absent-but-called pointer with an ES implementation or an honest
+// no-op. Semantics per function are noted at each shim; features
+// with no ES path (wireframe, compressed readback, GPU timers)
+// degrade visibly in the log instead of crashing.
+// ---------------------------------------------------------------------------
+namespace
+{
+
+void ll_gles_polygon_mode(GLenum, GLenum mode)
+{
+    // ES has no polygon mode: filled is the only rasterization.
+    // GL_FILL calls are therefore exact; GL_LINE (wireframe debug
+    // views) silently renders filled.
+    if (mode == GL_LINE)
+    {
+        LL_WARNS_ONCE("RenderInit") << "GLES3: glPolygonMode(GL_LINE) unavailable, rendering filled" << LL_ENDL;
+    }
+}
+
+void ll_gles_draw_buffer(GLenum buf)
+{
+    // glDrawBuffers is core ES 3.0 and covers the single-buffer
+    // cases the viewer uses (GL_NONE for depth-only FBOs, GL_BACK
+    // for the default framebuffer).
+    if (buf == GL_FRONT_LEFT || buf == GL_BACK_LEFT || buf == GL_FRONT_AND_BACK)
+    {
+        buf = GL_BACK;
+    }
+    if (glDrawBuffers)
+    {
+        glDrawBuffers(1, &buf);
+    }
+}
+
+void ll_gles_get_query_object_ui64v(GLuint id, GLenum pname, GLuint64* params)
+{
+    // ES 3.0 queries are 32-bit (glGetQueryObjectuiv); timer queries
+    // (GL_TIME_ELAPSED) additionally need EXT_disjoint_timer_query.
+    // Widen the 32-bit result; report unavailable timers as ready
+    // with 0 elapsed so profiling code never stalls or crashes.
+    if (!params)
+    {
+        return;
+    }
+    if (glGetQueryObjectuiv)
+    {
+        GLuint value = 0;
+        glGetQueryObjectuiv(id, pname, &value);
+        if (glGetError() == GL_NO_ERROR)
+        {
+            *params = value;
+            return;
+        }
+    }
+    *params = (pname == GL_QUERY_RESULT_AVAILABLE) ? GL_TRUE : 0;
+}
+
+void ll_gles_get_tex_image(GLenum target, GLint level, GLenum format,
+                           GLenum type, void* pixels)
+{
+    // No glGetTexImage in ES: read the bound 2D texture back through
+    // a temporary FBO + glReadPixels. Works for color-renderable
+    // formats (the viewer's RGBA/UNSIGNED_BYTE readbacks, including
+    // the PBO case where `pixels` is a pack-buffer offset, which
+    // glReadPixels honours identically). Other targets (cube-map
+    // array) and non-renderable formats are honestly unavailable:
+    // log and leave the destination untouched.
+    if (target != GL_TEXTURE_2D)
+    {
+        LL_WARNS_ONCE("RenderInit") << "GLES3: glGetTexImage target 0x" << std::hex << target
+            << std::dec << " unavailable (2D only)" << LL_ENDL;
+        return;
+    }
+    GLint tex = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
+    if (!tex || !glGenFramebuffers || !glBindFramebuffer
+        || !glFramebufferTexture2D || !glCheckFramebufferStatus
+        || !glDeleteFramebuffers || !glReadPixels)
+    {
+        LL_WARNS_ONCE("RenderInit") << "GLES3: glGetTexImage readback unavailable" << LL_ENDL;
+        return;
+    }
+    GLint width = 0, height = 0;
+    glGetTexLevelParameteriv(target, level, GL_TEXTURE_WIDTH, &width);
+    glGetTexLevelParameteriv(target, level, GL_TEXTURE_HEIGHT, &height);
+    if (width <= 0 || height <= 0)
+    {
+        return;
+    }
+    GLint prev_draw = 0, prev_read = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
+    GLuint fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           target, static_cast<GLuint>(tex), level);
+    if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+    {
+        if (glReadBuffer)
+        {
+            glReadBuffer(GL_COLOR_ATTACHMENT0);
+        }
+        glReadPixels(0, 0, width, height, format, type, pixels);
+    }
+    else
+    {
+        LL_WARNS_ONCE("RenderInit") << "GLES3: glGetTexImage format 0x" << std::hex << format
+            << std::dec << " is not color-renderable, readback skipped" << LL_ENDL;
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(prev_read));
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(prev_draw));
+    glDeleteFramebuffers(1, &fbo);
+}
+
+void ll_gles_get_compressed_tex_image(GLenum, GLint, void*)
+{
+    // No compressed readback in ES. LLImageGL::readBackRaw takes a
+    // decompress-via-FBO path on ANDROID instead; this no-op only
+    // protects any other caller from a null call.
+    LL_WARNS_ONCE("RenderInit") << "GLES3: glGetCompressedTexImage unavailable" << LL_ENDL;
+}
+
+void ll_gles_point_size(GLfloat)
+{
+    // ES point size comes from gl_PointSize in the vertex shader;
+    // the fixed-function size has no equivalent. Default 1px.
+    LL_WARNS_ONCE("RenderInit") << "GLES3: glPointSize unavailable (shader gl_PointSize only)" << LL_ENDL;
+}
+
+void ll_gles_clear_depth(GLdouble depth)
+{
+    if (glClearDepthf)
+    {
+        glClearDepthf(static_cast<GLfloat>(depth));
+    }
+}
+
+void ll_gles_depth_range(GLdouble near_val, GLdouble far_val)
+{
+    if (glDepthRangef)
+    {
+        glDepthRangef(static_cast<GLfloat>(near_val), static_cast<GLfloat>(far_val));
+    }
+}
+
+void ll_gles_get_doublev(GLenum pname, GLdouble* params)
+{
+    // Only single-value pnames are safe to widen from float.
+    if (params && glGetFloatv)
+    {
+        GLfloat value = 0.f;
+        glGetFloatv(pname, &value);
+        *params = value;
+    }
+}
+
+void ll_gles_noop_logic_op(GLenum)
+{
+    LL_WARNS_ONCE("RenderInit") << "GLES3: glLogicOp unavailable" << LL_ENDL;
+}
+
+} // namespace
+
+// Replace absent-but-called entry points. Only null pointers are
+// touched, so a future ES 3.1+/extension context keeps real ones.
+static void ll_gles_install_shims()
+{
+    if (!glPolygonMode)
+    {
+        glPolygonMode = (PFNGLPOLYGONMODEPROC)ll_gles_polygon_mode;
+        LL_INFOS("RenderInit") << "GLES3 shim: glPolygonMode (filled only)" << LL_ENDL;
+    }
+    if (!glDrawBuffer)
+    {
+        glDrawBuffer = (PFNGLDRAWBUFFERPROC)ll_gles_draw_buffer;
+        LL_INFOS("RenderInit") << "GLES3 shim: glDrawBuffer via glDrawBuffers" << LL_ENDL;
+    }
+    if (!glGetQueryObjectui64v)
+    {
+        glGetQueryObjectui64v = (PFNGLGETQUERYOBJECTUI64VPROC)ll_gles_get_query_object_ui64v;
+        LL_INFOS("RenderInit") << "GLES3 shim: glGetQueryObjectui64v via glGetQueryObjectuiv" << LL_ENDL;
+    }
+    if (!glGetTexImage)
+    {
+        glGetTexImage = (PFNGLGETTEXIMAGEPROC)ll_gles_get_tex_image;
+        LL_INFOS("RenderInit") << "GLES3 shim: glGetTexImage via FBO+glReadPixels (2D)" << LL_ENDL;
+    }
+    if (!glGetCompressedTexImage)
+    {
+        glGetCompressedTexImage = (PFNGLGETCOMPRESSEDTEXIMAGEPROC)ll_gles_get_compressed_tex_image;
+        LL_INFOS("RenderInit") << "GLES3 shim: glGetCompressedTexImage unavailable (no-op)" << LL_ENDL;
+    }
+    if (!glPointSize)
+    {
+        glPointSize = (PFNGLPOINTSIZEPROC)ll_gles_point_size;
+        LL_INFOS("RenderInit") << "GLES3 shim: glPointSize unavailable (no-op)" << LL_ENDL;
+    }
+    if (!glClearDepth)
+    {
+        glClearDepth = (PFNGLCLEARDEPTHPROC)ll_gles_clear_depth;
+        LL_INFOS("RenderInit") << "GLES3 shim: glClearDepth via glClearDepthf" << LL_ENDL;
+    }
+    if (!glDepthRange)
+    {
+        glDepthRange = (PFNGLDEPTHRANGEPROC)ll_gles_depth_range;
+        LL_INFOS("RenderInit") << "GLES3 shim: glDepthRange via glDepthRangef" << LL_ENDL;
+    }
+    if (!glGetDoublev)
+    {
+        glGetDoublev = (PFNGLGETDOUBLEVPROC)ll_gles_get_doublev;
+        LL_INFOS("RenderInit") << "GLES3 shim: glGetDoublev via glGetFloatv" << LL_ENDL;
+    }
+    if (!glLogicOp)
+    {
+        glLogicOp = (PFNGLLOGICOPPROC)ll_gles_noop_logic_op;
+        LL_INFOS("RenderInit") << "GLES3 shim: glLogicOp unavailable (no-op)" << LL_ENDL;
+    }
+    // GPU profiling: GL_TIME_ELAPSED / GL_PRIMITIVES_GENERATED have
+    // no ES 3.0 core path, so profiling must report unavailable
+    // rather than begin queries that can never complete.
+    LLGLSLShader::sCanProfile = false;
+}
+#endif // ANDROID
+
 // return false if unable (or unwilling due to old drivers) to init GL
 bool LLGLManager::initGL()
 {
@@ -1181,7 +1417,11 @@ bool LLGLManager::initGL()
 
     if (mGLVersion >= 2.1f && LLImageGL::sCompressTextures)
     { //use texture compression
+#ifndef ANDROID
+        // ES 3.0 has no GL_TEXTURE_COMPRESSION_HINT; compression
+        // format selection happens at upload time.
         glHint(GL_TEXTURE_COMPRESSION_HINT, GL_NICEST);
+#endif
     }
     else
     { //GL version is < 3.0, always disable texture compression
@@ -1229,6 +1469,9 @@ bool LLGLManager::initGL()
 
     // This is called here because it depends on the setting of mIsGF2or4MX, and sets up mHasMultitexture.
     initExtensions();
+#ifdef ANDROID
+    ll_gles_install_shims();
+#endif
 
     U32 old_vram = mVRAM;
     mVRAM = 0;
@@ -1582,6 +1825,15 @@ void LLGLManager::initExtensions()
         mHasAnisotropic = mGLExtensions.contains("GL_EXT_texture_filter_anisotropic");
     }
 
+#ifdef ANDROID
+    // ES 3.0 baseline: cube-map arrays / debug output / transform
+    // feedback paths in the viewer assume desktop entry points and
+    // GLSL; report unavailable so callers take their fallback paths.
+    // (Anisotropic filtering below is a real ES extension and stays.)
+    mHasCubeMapArray = false;
+    mHasTransformFeedback = false;
+    mHasDebugOutput = false;
+#endif
     mHasNVXGpuMemoryInfo = mGLExtensions.contains("GL_NVX_gpu_memory_info");
     mHasATIMemInfo = mGLExtensions.contains("GL_ATI_meminfo"); //Basic AMD method, also see mHasAMDAssociations
 
@@ -1594,10 +1846,21 @@ void LLGLManager::initExtensions()
 
 #if LL_GL_FUNC_POINTER
     // Load entire OpenGL API through GetProcAddress, leaving sections beyond mGLVersion unloaded
+#ifdef ANDROID
+    // ES 3.0 entry points are scattered across desktop GL 3.1-4.1
+    // sections below (UBOs 3.1, sync objects 3.2, glClearDepthf
+    // 4.1, ...). Load every section: SDL_GL_GetProcAddress returns
+    // null for entry points ES does not have, mGLVersion stays 3.0
+    // for feature gating, and ll_gles_install_shims() replaces the
+    // absent-but-called pointers after initExtensions().
+    const F32 load_version = 4.6f;
+#else
+    const F32 load_version = mGLVersion;
+#endif
     LL_DEBUGS("RenderInit") << "GL Probe: Getting symbols" << LL_ENDL;
 
     // GL_VERSION_1_2
-    if (mGLVersion < 1.19f)
+    if (load_version < 1.19f)
     {
         return;
     }
@@ -1607,7 +1870,7 @@ void LLGLManager::initExtensions()
     glCopyTexSubImage3D = (PFNGLCOPYTEXSUBIMAGE3DPROC)LL_GET_PROC_ADDRESS("glCopyTexSubImage3D");
 
     // GL_VERSION_1_3
-    if (mGLVersion < 1.29f)
+    if (load_version < 1.29f)
     {
         return;
     }
@@ -1622,7 +1885,7 @@ void LLGLManager::initExtensions()
     glGetCompressedTexImage = (PFNGLGETCOMPRESSEDTEXIMAGEPROC)LL_GET_PROC_ADDRESS("glGetCompressedTexImage");
 
     // GL_VERSION_1_4
-    if (mGLVersion < 1.39f)
+    if (load_version < 1.39f)
     {
         return;
     }
@@ -1635,7 +1898,7 @@ void LLGLManager::initExtensions()
     glPointParameteriv = (PFNGLPOINTPARAMETERIVPROC)LL_GET_PROC_ADDRESS("glPointParameteriv");
 
     // GL_VERSION_1_5
-    if (mGLVersion < 1.49f)
+    if (load_version < 1.49f)
     {
         return;
     }
@@ -1660,7 +1923,7 @@ void LLGLManager::initExtensions()
     glGetBufferPointerv = (PFNGLGETBUFFERPOINTERVPROC)LL_GET_PROC_ADDRESS("glGetBufferPointerv");
 
     // GL_VERSION_2_0
-    if (mGLVersion < 1.9f)
+    if (load_version < 1.9f)
     {
         return;
     }
@@ -1759,7 +2022,7 @@ void LLGLManager::initExtensions()
     glVertexAttribPointer = (PFNGLVERTEXATTRIBPOINTERPROC)LL_GET_PROC_ADDRESS("glVertexAttribPointer");
 
     // GL_VERSION_2_1
-    if (mGLVersion < 2.09f)
+    if (load_version < 2.09f)
     {
         return;
     }
@@ -1771,7 +2034,7 @@ void LLGLManager::initExtensions()
     glUniformMatrix4x3fv = (PFNGLUNIFORMMATRIX4X3FVPROC)LL_GET_PROC_ADDRESS("glUniformMatrix4x3fv");
 
     // GL_VERSION_3_0
-    if (mGLVersion < 2.99f)
+    if (load_version < 2.99f)
     {
         return;
     }
@@ -1861,7 +2124,7 @@ void LLGLManager::initExtensions()
     glIsVertexArray = (PFNGLISVERTEXARRAYPROC)LL_GET_PROC_ADDRESS("glIsVertexArray");
 
     // GL_VERSION_3_1
-    if (mGLVersion < 3.09f)
+    if (load_version < 3.09f)
     {
         return;
     }
@@ -1879,7 +2142,7 @@ void LLGLManager::initExtensions()
     glUniformBlockBinding = (PFNGLUNIFORMBLOCKBINDINGPROC)LL_GET_PROC_ADDRESS("glUniformBlockBinding");
 
     // GL_VERSION_3_2
-    if (mGLVersion < 3.19f)
+    if (load_version < 3.19f)
     {
         return;
     }
@@ -1904,7 +2167,7 @@ void LLGLManager::initExtensions()
     glSampleMaski = (PFNGLSAMPLEMASKIPROC)LL_GET_PROC_ADDRESS("glSampleMaski");
 
     // GL_VERSION_3_3
-    if (mGLVersion < 3.29f)
+    if (load_version < 3.29f)
     {
         return;
     }
@@ -1938,7 +2201,7 @@ void LLGLManager::initExtensions()
     glVertexAttribP4uiv = (PFNGLVERTEXATTRIBP4UIVPROC)LL_GET_PROC_ADDRESS("glVertexAttribP4uiv");
 
     // GL_VERSION_4_0
-    if (mGLVersion < 3.99f)
+    if (load_version < 3.99f)
     {
         return;
     }
@@ -1990,7 +2253,7 @@ void LLGLManager::initExtensions()
     glGetQueryIndexediv = (PFNGLGETQUERYINDEXEDIVPROC)LL_GET_PROC_ADDRESS("glGetQueryIndexediv");
 
     // GL_VERSION_4_1
-    if (mGLVersion < 4.09f)
+    if (load_version < 4.09f)
     {
         return;
     }
@@ -2084,7 +2347,7 @@ void LLGLManager::initExtensions()
     glGetDoublei_v = (PFNGLGETDOUBLEI_VPROC)LL_GET_PROC_ADDRESS("glGetDoublei_v");
 
     // GL_VERSION_4_2
-    if (mGLVersion < 4.19f)
+    if (load_version < 4.19f)
     {
         return;
     }
@@ -2102,7 +2365,7 @@ void LLGLManager::initExtensions()
     glDrawTransformFeedbackStreamInstanced = (PFNGLDRAWTRANSFORMFEEDBACKSTREAMINSTANCEDPROC)LL_GET_PROC_ADDRESS("glDrawTransformFeedbackStreamInstanced");
 
     // GL_VERSION_4_3
-    if (mGLVersion < 4.29f)
+    if (load_version < 4.29f)
     {
         return;
     }
@@ -2151,7 +2414,7 @@ void LLGLManager::initExtensions()
     glGetObjectPtrLabel = (PFNGLGETOBJECTPTRLABELPROC)LL_GET_PROC_ADDRESS("glGetObjectPtrLabel");
 
     // GL_VERSION_4_4
-    if (mGLVersion < 4.39f)
+    if (load_version < 4.39f)
     {
         return;
     }
@@ -2166,7 +2429,7 @@ void LLGLManager::initExtensions()
     glBindVertexBuffers = (PFNGLBINDVERTEXBUFFERSPROC)LL_GET_PROC_ADDRESS("glBindVertexBuffers");
 
     // GL_VERSION_4_5
-    if (mGLVersion < 4.49f)
+    if (load_version < 4.49f)
     {
         return;
     }
@@ -2282,7 +2545,7 @@ void LLGLManager::initExtensions()
     glTextureBarrier = (PFNGLTEXTUREBARRIERPROC)LL_GET_PROC_ADDRESS("glTextureBarrier");
 
     // GL_VERSION_4_6
-    if (mGLVersion < 4.59f)
+    if (load_version < 4.59f)
     {
         return;
     }
@@ -2620,6 +2883,12 @@ void parse_gl_version( S32* major, S32* minor, S32* release, std::string* vendor
     std::string ver_copy( version );
     S32 len = (S32)strlen( version );   /* Flawfinder: ignore */
     S32 i = 0;
+    // OpenGL ES version strings are prefixed ("OpenGL ES 3.0 ...",
+    // "OpenGL ES GLSL ES 3.00 ..."); skip to the first digit.
+    while( i < len && !isdigit( (unsigned char)version[i] ) )
+    {
+        i++;
+    }
     S32 start;
     // Find the major version
     start = i;
@@ -2699,6 +2968,12 @@ void parse_glsl_version(S32& major, S32& minor)
     std::string ver_copy( version );
     S32 len = (S32)strlen( version );   /* Flawfinder: ignore */
     S32 i = 0;
+    // OpenGL ES version strings are prefixed ("OpenGL ES 3.0 ...",
+    // "OpenGL ES GLSL ES 3.00 ..."); skip to the first digit.
+    while( i < len && !isdigit( (unsigned char)version[i] ) )
+    {
+        i++;
+    }
     S32 start;
     // Find the major version
     start = i;

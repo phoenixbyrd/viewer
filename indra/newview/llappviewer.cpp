@@ -142,8 +142,12 @@
 #include "stringize.h"
 #include "llcoros.h"
 #include "llexception.h"
+#if !defined(ANDROID)
+// No CEF/Dullahan or VLC media plugin exists for Android; the version
+// report below says so instead of naming a plugin that is not present.
 #include "cef/dullahan_version.h"
 #include "vlc/libvlc_version.h"
+#endif
 
 #if LL_DARWIN
 #include "llwindowmacosx.h"
@@ -3763,6 +3767,10 @@ LLSD LLAppViewer::getViewerInfo() const
         info["VOICE_VERSION"] = LLTrans::getString("NotConnected");
     }
 
+#if defined(ANDROID)
+    info["LIBCEF_VERSION"] = "Unavailable (no CEF/Dullahan media plugin on Android)";
+    info["LIBVLC_VERSION"] = "Unavailable (no VLC media plugin on Android)";
+#else
     std::ostringstream cef_ver_codec;
     cef_ver_codec << "Dullahan: ";
     cef_ver_codec << DULLAHAN_VERSION_MAJOR;
@@ -3796,6 +3804,7 @@ LLSD LLAppViewer::getViewerInfo() const
     vlc_ver_codec << ".";
     vlc_ver_codec << LIBVLC_VERSION_REVISION;
     info["LIBVLC_VERSION"] = vlc_ver_codec.str();
+#endif // ANDROID
 
     LLTrace::Recording& recording = LLViewerStats::instance().getRecording();
     S32 packets_in = (S32)recording.getSum(LLStatViewer::PACKETS_IN);

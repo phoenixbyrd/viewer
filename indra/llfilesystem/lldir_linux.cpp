@@ -46,6 +46,15 @@
 
 static std::string getCurrentUserHome(char* fallback)
 {
+#if defined(ANDROID)
+    // Android has no meaningful passwd home; ViewerActivity sets $HOME
+    // to the app-specific files dir.
+    auto android_home = LLStringUtil::getoptenv("HOME");
+    if (android_home && !android_home->empty())
+    {
+        return *android_home;
+    }
+#endif
     const uid_t uid = getuid();
     struct passwd *pw;
 
@@ -114,7 +123,25 @@ LLDir_Linux::LLDir_Linux()
     mDirp = NULL;
 
     char tmp_str[LL_MAX_PATH];  /* Flawfinder: ignore */
+#if defined(ANDROID)
+    // Runtime data (app_settings/, skins/, ...) is extracted from the APK
+    // to app-specific storage; ViewerActivity exports its path. There is
+    // no executable directory on Android (/proc/self/exe is app_process),
+    // so the data dir is the working/read-only/executable dir.
+    auto android_data_dir = LLStringUtil::getoptenv("SL_VIEWER_DATA_DIR");
+    if (android_data_dir && !android_data_dir->empty())
+    {
+        strncpy(tmp_str, android_data_dir->c_str(), LL_MAX_PATH - 1);
+        tmp_str[LL_MAX_PATH - 1] = '\0';
+        if (chdir(tmp_str) == -1)
+        {
+            LL_WARNS() << "Could not change directory to " << tmp_str << LL_ENDL;
+        }
+    }
+    else if (getcwd(tmp_str, LL_MAX_PATH) == NULL)
+#else
     if (getcwd(tmp_str, LL_MAX_PATH) == NULL)
+#endif
     {
         strcpy(tmp_str, "/tmp");
         LL_WARNS() << "Could not get current directory; changing to "
@@ -157,6 +184,11 @@ LLDir_Linux::LLDir_Linux()
     // *NOTE: /proc/%d/exe doesn't work on FreeBSD. But that's ok,
     // because this is the linux implementation.
 
+#if defined(ANDROID)
+    // /proc/self/exe is app_process; keep the data dir set above.
+    int rc = -1;
+    (void)path;
+#else
     snprintf (path, sizeof(path), "/proc/%d/exe", (int) getpid ());
     int rc = readlink (path, tmp_str, sizeof (tmp_str)-1);  /* Flawfinder: ignore */
     if ( (rc != -1) && (rc <= ((int) sizeof (tmp_str)-1)) )
@@ -177,10 +209,18 @@ LLDir_Linux::LLDir_Linux()
         }
     }
 
+#endif
     mLLPluginDir = mExecutableDir + mDirDelimiter + "llplugin";
 
+#if defined(ANDROID)
+    // No world-writable /tmp on Android; ViewerActivity sets $TMPDIR
+    // inside app-specific storage.
+    auto android_tmp = LLStringUtil::getoptenv("TMPDIR");
+    mTempDir = (android_tmp && !android_tmp->empty()) ? *android_tmp : mOSUserDir;
+#else
     // *TODO: don't use /tmp, use $HOME/.secondlife/tmp or something.
     mTempDir = "/tmp";
+#endif
 
     mRunContextDescription = getLinuxRunContextDescription(mExecutablePathAndName);
 }
@@ -251,7 +291,12 @@ void LLDir_Linux::initAppDirs(const std::string &app_name,
         LL_WARNS() << "Couldn't create LL_PATH_CACHE dir " << getExpandedFilename(LL_PATH_CACHE,"") << LL_ENDL;
     }
 
+#if defined(ANDROID)
+    // Packaged in viewer-data.zip at the data-dir root.
+    mCAFile = add(mAppRODataDir, "ca-bundle.crt");
+#else
     mCAFile = getExpandedFilename(LL_PATH_EXECUTABLE, "ca-bundle.crt");
+#endif
 }
 
 U32 LLDir_Linux::countFilesInDir(const std::string &dirname, const std::string &mask)

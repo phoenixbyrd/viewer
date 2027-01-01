@@ -1,5 +1,9 @@
 #!/bin/bash
-# Link the Android core shared library (arm64-v8a ONLY, no desktop build):
+# Link the Android viewer shared library (libmain.so for SDLActivity;
+# SL_LINK_OUT overrides the output path, default $SL_OUT/libmain.so).
+# Formerly libslcore.so core-only; now includes newview (the application)
+# so SDL_main is exported. Core-only audit: build without newview and
+# set SL_NO_UNDEFINED=0. (arm64-v8a ONLY, no desktop build):
 # upstream viewer libraries (llcommon llmath llxml llfilesystem
 # llmeshoptimizer llimage llimagej2coj llmessage llcorehttp llinventory
 # llcharacter llprimitive llphysicsextensionsos llplugin llappearance
@@ -30,7 +34,8 @@ done
 
 # --whole-archive on the viewer/mobile archives so the undefined-symbol
 # audit covers every translation unit, not just referenced ones.
-"$CXX" -shared -fPIC -o "$OUT/libslcore.so" \
+LINK_OUT="${SL_LINK_OUT:-$OUT/libmain.so}"
+"$CXX" -shared -fPIC -o "$LINK_OUT" \
   -Wl,--whole-archive \
     "$OUT/libllcommon.a" "$OUT/libllmath.a" "$OUT/libllxml.a" \
     "$OUT/libllfilesystem.a" "$OUT/libllmeshoptimizer.a" "$OUT/libllimage.a" \
@@ -40,6 +45,7 @@ done
     "$OUT/libllplugin.a" "$OUT/libllappearance.a" \
     "$OUT/libllaudio.a" "$OUT/libllrender.a" \
     "$OUT/libllwindow.a" "$OUT/libllui.a" \
+    "$OUT/libnewview.a" "$OUT/liblogin.a" \
     "$OUT/libllmobile.a" \
   -Wl,--no-whole-archive \
   -Wl,--start-group \
@@ -71,8 +77,14 @@ done
   -Wl,--end-group \
   $([ "${SL_NO_UNDEFINED:-1}" = 1 ] && echo -Wl,--no-undefined) \
   -llog -lz -ldl -lm -landroid -lEGL -lGLESv3 -lGLESv2 -lGLESv1_CM -lOpenSLES
-echo "linked $OUT/libslcore.so"
-file "$OUT/libslcore.so"
-ls -lh "$OUT/libslcore.so"
-echo "undefined symbols in libslcore.so: $("$BIN/llvm-nm" -u "$OUT/libslcore.so" | grep -c ' U ' || true)"
-"$BIN/llvm-readelf" -d "$OUT/libslcore.so" | grep NEEDED
+echo "linked $LINK_OUT"
+# Release packaging: keep unstripped copy for symbolication, strip the
+# shipped library, and stage libc++_shared.so (a NEEDED entry) beside it
+# so build-apk-arm64.sh packages both.
+cp "$LINK_OUT" "$LINK_OUT.unstripped"
+"$BIN/llvm-strip" --strip-all "$LINK_OUT"
+cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$(dirname "$LINK_OUT")/libc++_shared.so"
+file "$LINK_OUT"
+ls -lh "$LINK_OUT"
+echo "undefined symbols in $LINK_OUT: $("$BIN/llvm-nm" -u "$LINK_OUT" | grep -c ' U ' || true)"
+"$BIN/llvm-readelf" -d "$LINK_OUT" | grep NEEDED
