@@ -73,3 +73,15 @@ bionic fixes in llcommon (pthread_cancel, glibc version). Not yet
 linkable: needs `-fPIC` rebuild (script updated) and compiled Boost
 libraries for arm64. No APK; nothing has run on a phone. Details in
 the audit addendum.
+
+## Update 2027-01-01 (2): libslcore.so links
+
+Compiled Boost (14 libraries incl. Context/Fiber with arm64 AAPCS ELF
+assembly), meshoptimizer, libpng, libjpeg-turbo and OpenJPEG now build
+for arm64-v8a from `android/scripts/build-deps-arm64.sh`. Upstream
+llmath/llcommon/llxml/llfilesystem/llmeshoptimizer/llimage/
+llimagej2coj (149 TUs) + `android/mobile/` link with
+`android/scripts/link-core-arm64.sh` into `libslcore.so` (ELF64
+AArch64, 12 MB, `--no-undefined`; only Android system imports remain).
+Next: curl/OpenSSL for llmessage. No APK; nothing has run on a phone.
+Details in the audit addendum.

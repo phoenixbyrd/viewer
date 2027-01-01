@@ -33,7 +33,13 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(ANDROID)
+// bionic has no glob()/globfree(); countFilesInDir uses dirent+fnmatch.
+#include <dirent.h>
+#include <fnmatch.h>
+#else
 #include <glob.h>
+#endif
 #include <pwd.h>
 #include <filesystem>
 
@@ -251,6 +257,27 @@ void LLDir_Linux::initAppDirs(const std::string &app_name,
 U32 LLDir_Linux::countFilesInDir(const std::string &dirname, const std::string &mask)
 {
     U32 file_count = 0;
+#if defined(ANDROID)
+    // dirname is a directory path (with trailing delimiter in callers that
+    // concatenate it with mask); mask is a filename pattern like "*.log".
+    std::string dir = dirname;
+    while (dir.size() > 1 && dir.back() == '/')
+    {
+        dir.pop_back();
+    }
+    if (DIR* d = opendir(dir.c_str()))
+    {
+        while (dirent* entry = readdir(d))
+        {
+            if (fnmatch(mask.c_str(), entry->d_name, 0) == 0)
+            {
+                ++file_count;
+            }
+        }
+        closedir(d);
+    }
+    return file_count;
+#else
     glob_t g;
 
     std::string tmp_str;
@@ -265,6 +292,7 @@ U32 LLDir_Linux::countFilesInDir(const std::string &dirname, const std::string &
     }
 
     return (file_count);
+#endif
 }
 
 std::string LLDir_Linux::getCurPath()

@@ -271,3 +271,61 @@ Still blocking a viewer APK, ranked: compiled Boost libs → remaining
 llrender desktop-GL→GLES + 219 shaders → CEF→WebView, Havok/KDU
 proprietary → lifecycle/surface model → mobile screens. No APK exists;
 nothing has run on a phone.
+
+---
+
+## Addendum 2027-01-01 (2): core .so links for arm64-v8a
+
+Android only — no desktop target was built. James approved proceeding
+despite the execution-risk check and said "Yes build".
+
+Compiled Boost libraries now exist for arm64-v8a, built by direct NDK
+clang compilation in `android/scripts/build-deps-arm64.sh` (pinned
+Boost 1.90.0 tarball, sha256-verified; source lists mirror each
+library's Jamfile for the POSIX/fcontext configuration). 14 libraries,
+146 archive members: atomic, chrono, container, context, date_time,
+exception, fiber, filesystem, iostreams, process, program_options,
+random, thread, url. Boost.Context uses the arm64 AAPCS ELF assembly
+(`jump/make/ontop_arm64_aapcs_elf_gas.S`, verified ELF64 AArch64;
+`jump_fcontext`/`make_fcontext`/`ontop_fcontext` exported).
+`continuation.cpp`/`fiber.cpp` are ucontext/winfib variants and are
+excluded in fcontext mode, as upstream's Jamfile does. Boost.Filesystem
+needs `BOOST_FILESYSTEM_NO_CXX20_ATOMIC_REF` (NDK libc++ has no
+`std::atomic_ref`). Boost.Regex 1.90 is header-only; no archive needed.
+APR/Expat are now built `-fPIC`; APR-util units the viewer references
+(`encoding/apr_base64.c`, sha1, version) are compiled directly because
+apr-util's autotools build expects APR's installed `build/rules.mk`.
+meshoptimizer v0.24 is compiled (not just the header), as are
+libpng 1.6.53, libjpeg-turbo 3.0.4 and OpenJPEG 2.5.4 (versions
+matching `autobuild.xml`, tarballs sha256-pinned in the script).
+
+Upstream viewer libraries compiling for arm64-v8a (NDK 28.2,
+`aarch64-linux-android26`, C++20, `-fPIC`; reproduce with
+`android/scripts/build-viewer-libs-arm64.sh`, now parallel with
+object caching):
+
+- llmath 31/31, llcommon 95/96 (Tracy-only `llprofiler.cpp` excluded),
+  llxml 4/4, **llfilesystem 6/6, llmeshoptimizer 1/1, llimage 11/11,
+  llimagej2coj 1/1** — 149 upstream translation units, plus
+  `android/mobile/`.
+- One more Android-isolated fix: `llfilesystem/lldir_linux.cpp`
+  `countFilesInDir` uses dirent+fnmatch under `ANDROID` (bionic has no
+  `glob()`/`globfree()`); desktop path unchanged.
+
+**Link verified** (`android/scripts/link-core-arm64.sh`): the seven
+viewer libraries + mobile modules (whole-archive, so every TU is
+audited) + compiled Boost + APR/APR-util + Expat + meshoptimizer +
+libpng + libjpeg-turbo + OpenJPEG link into `libslcore.so` —
+ELF64 AArch64, 12 MB, with `-Wl,--no-undefined`. Its 591 undefined
+symbols are all Android system imports (libc/libc++_shared/libm/libdl/
+liblog/libz, the `NEEDED` set); zero `boost::`, `LL*`, `apr_*`, `XML_*`
+or `meshopt_*` symbols remain unresolved. The previous 571-symbol
+blocker is closed for this core set.
+
+Next probe: `llmessage` (73 TUs) — 16 objects compiled in a timed
+probe before the missing `curl/curl.h` stopped the rest; it needs
+curl + OpenSSL (+ nghttp2) cross-compiled next, then llcorehttp.
+After that, ranked blockers are unchanged: remaining third-party libs
+(SDL3/OpenAL/FreeType/…), llwindow/llrender desktop-GL→GLES + 219
+shaders, CEF→WebView, Havok/KDU proprietary, lifecycle/surface model,
+mobile screens, then an APK. No APK exists; nothing has run on a phone.
