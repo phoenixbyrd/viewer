@@ -329,3 +329,61 @@ After that, ranked blockers are unchanged: remaining third-party libs
 (SDL3/OpenAL/FreeType/…), llwindow/llrender desktop-GL→GLES + 219
 shaders, CEF→WebView, Havok/KDU proprietary, lifecycle/surface model,
 mobile screens, then an APK. No APK exists; nothing has run on a phone.
+
+---
+
+## Addendum 2027-01-01 (3): curl/OpenSSL, llmessage + llcorehttp link
+
+Android only — no desktop target was built. James: "Yes, keep building —
+curl/OpenSSL, then llmessage and llcorehttp."
+
+New third-party deps cross-compiled for arm64-v8a in
+`android/scripts/build-deps-arm64.sh` (pinned tarballs, sha256-verified,
+versions matching `autobuild.xml`): OpenSSL 1.1.1w (`android-arm64`
+Configure target, static libssl/libcrypto), nghttp2 1.64.0 (CMake,
+library-only static), curl 7.54.1 (static, OpenSSL + nghttp2 so HTTP/2
+is enabled; configure needs nghttp2's pkg-config file on
+`PKG_CONFIG_PATH`), websocketpp 0.8.2 (header-only), and compiled
+Boost.JSON (15th compiled Boost library; llcorehttp/llmessage use
+`boost::json`). All archives verified ELF64 AArch64.
+
+**Security note:** curl 7.54.1 (2017) and OpenSSL 1.1.1w are both EOL;
+they match the viewer's current autobuild pins (secondlife/3p-curl may
+carry patches not in the stock tarball). They must be bumped to
+maintained versions before any public APK release — recorded here so
+the pin-matching does not silently become the shipping choice.
+
+websocketpp 0.8.2 predates Boost.Asio's removal of `io_service` (gone
+in Boost 1.90, which the viewer pins). `build-deps-arm64.sh` applies
+our own minimal compatibility rewrite to the extracted headers:
+io_service→io_context, io_service::strand→strand<executor_type>,
+io_service::work→executor_work_guard, strand::wrap→bind_executor,
+io_context::post→asio::post, expires_from_now→expiry()-now,
+socket_base::max_connections→max_listen_connections, reset→restart,
+and resolver query/iterator→results_type. One Android-isolated viewer
+fix: `llcorehttp/_thread.h` `HttpThread::cancel()` guards
+`pthread_cancel` under ANDROID (bionic has none), same pattern as
+llcommon.
+
+Upstream viewer libraries now compiling for arm64-v8a (NDK 28.2,
+C++20, `-fPIC`): previous 149 TUs plus **llmessage 73/73,
+llcorehttp 24/24, llinventory 17/17, llcharacter 19/19** — 282
+upstream translation units across 11 libraries, plus `android/mobile/`.
+
+**Link verified** (`android/scripts/link-core-arm64.sh`): all 11 viewer
+libraries + mobile modules (whole-archive) + compiled Boost (15) +
+APR/APR-util + Expat + meshoptimizer + libpng + libjpeg-turbo +
+OpenJPEG + curl + OpenSSL + nghttp2 link into `libslcore.so` —
+ELF64 AArch64, 23 MB, `-Wl,--no-undefined`. Its 667 undefined symbols
+are all Android system imports (libc/libc++_shared/libm/libdl/liblog/
+libz, the NEEDED set); no `LL*`, `boost::`, `curl_*`, `SSL_*`,
+`nghttp2_*` symbols remain. Before the websocketpp rewrite the only
+undefined symbols were 12 `LLWebsocketMgr::*` from the one
+uncompilable TU; that gap is closed.
+
+Next probe in dependency order: llprimitive (15 TUs; needs llcharacter,
+now done). Ranked blockers after that: remaining third-party libs
+(SDL3/OpenAL/FreeType/vorbis/…), llwindow/llrender desktop-GL→GLES +
+219 shaders, llui/newview, CEF→WebView, Havok/KDU proprietary,
+lifecycle/surface model, mobile screens, then an APK. No APK exists;
+nothing has run on a phone.

@@ -85,3 +85,16 @@ llimagej2coj (149 TUs) + `android/mobile/` link with
 AArch64, 12 MB, `--no-undefined`; only Android system imports remain).
 Next: curl/OpenSSL for llmessage. No APK; nothing has run on a phone.
 Details in the audit addendum.
+
+## Update 2027-01-01 (3): llmessage + llcorehttp link
+
+OpenSSL 1.1.1w, nghttp2 1.64.0, curl 7.54.1 (HTTP/2 enabled),
+websocketpp 0.8.2 (with our Boost 1.90 Asio compatibility rewrite in
+the deps script) and compiled Boost.JSON now build for arm64-v8a.
+Upstream llmessage 73/73, llcorehttp 24/24, llinventory 17/17 and
+llcharacter 19/19 compile — 282 upstream TUs across 11 libraries —
+and `libslcore.so` (ELF64 AArch64, 23 MB) links `--no-undefined`
+with only Android system imports unresolved. curl/OpenSSL match
+upstream's EOL pins for now and must be bumped before any public
+APK. Next: llprimitive. No APK; nothing has run on a phone. Details
+in the audit addendum (3).

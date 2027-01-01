@@ -1,12 +1,13 @@
 #!/bin/bash
 # Link the Android core shared library (arm64-v8a ONLY, no desktop build):
-# upstream llcommon+llmath+llxml+llfilesystem+llmeshoptimizer+llimage+llimagej2coj, the
+# upstream llcommon+llmath+llxml+llfilesystem+llmeshoptimizer+llimage+llimagej2coj
+# +llmessage+llcorehttp+llinventory+llcharacter, the
 # android/mobile modules, compiled Boost, APR/APR-util, Expat and
 # meshoptimizer, into libslcore.so with --no-undefined so every symbol
 # must resolve against Android system libraries (libc/libm/libdl/liblog/
 # libc++_shared from the NDK sysroot).
 # Prereq: build-deps-arm64.sh and build-viewer-libs-arm64.sh
-#   llmath llcommon llxml llfilesystem llmeshoptimizer llimage llimagej2coj
+#   llmath llcommon llxml llfilesystem llmeshoptimizer llimage llimagej2coj llmessage llcorehttp llinventory llcharacter
 # Usage: ANDROID_NDK=/path/to/ndk SL_DEPS=... SL_OUT=... ./link-core-arm64.sh
 set -euo pipefail
 NDK="${ANDROID_NDK:?set ANDROID_NDK}"
@@ -29,7 +30,9 @@ done
   -Wl,--whole-archive \
     "$OUT/libllcommon.a" "$OUT/libllmath.a" "$OUT/libllxml.a" \
     "$OUT/libllfilesystem.a" "$OUT/libllmeshoptimizer.a" "$OUT/libllimage.a" \
-    "$OUT/libllimagej2coj.a" "$OUT/libllmobile.a" \
+    "$OUT/libllimagej2coj.a" "$OUT/libllmessage.a" "$OUT/libllcorehttp.a" \
+    "$OUT/libllinventory.a" "$OUT/libllcharacter.a" \
+    "$OUT/libllmobile.a" \
   -Wl,--no-whole-archive \
   -Wl,--start-group \
     "$DEPS"/boost-arm64/libboost_*.a \
@@ -40,6 +43,10 @@ done
     "$DEPS/libpng-1.6.53/.libs/libpng16.a" \
     "$DEPS/libjpeg-turbo-build/libjpeg.a" \
     "$DEPS/openjpeg-build/bin/libopenjp2.a" \
+    "$DEPS/curl-7.54.1/lib/.libs/libcurl.a" \
+    "$DEPS/openssl-install/lib/libssl.a" \
+    "$DEPS/openssl-install/lib/libcrypto.a" \
+    "$DEPS/nghttp2-build/lib/libnghttp2.a" \
   -Wl,--end-group \
   -Wl,--no-undefined -llog -lz -ldl -lm
 echo "linked $OUT/libslcore.so"

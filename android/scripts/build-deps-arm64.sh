@@ -148,6 +148,7 @@ boost_srcs() { # lib -> source paths, one per line
                        "$B/libs/program_options/src/utf8_codecvt_facet.cpp" \
                        "$B/libs/program_options/src/value_semantic.cpp" \
                        "$B/libs/program_options/src/variables_map.cpp";;
+    json)            ls "$B"/libs/json/src/*.cpp;;
     iostreams)       ls "$B/libs/iostreams/src/file_descriptor.cpp" \
                        "$B/libs/iostreams/src/gzip.cpp" \
                        "$B/libs/iostreams/src/mapped_file.cpp" \
@@ -164,7 +165,7 @@ boost_one() { # lib src
   fi
 }
 export B BOUT BCXX BFLAGS; export -f boost_one
-BOOST_LIBS="atomic chrono date_time filesystem url context fiber process thread random container exception program_options iostreams"
+BOOST_LIBS="atomic chrono date_time filesystem url context fiber process thread random container exception program_options iostreams json"
 for lib in $BOOST_LIBS; do
   [ -f "$BOUT/libboost_$lib.a" ] && continue
   echo "building libboost_$lib.a (arm64-v8a)"
@@ -216,3 +217,119 @@ if [ ! -f openjpeg-build/bin/libopenjp2.a ]; then
   cmake --build openjpeg-build -j"${SL_JOBS:-$(nproc)}"
 fi
 echo "deps ready in $DEPS (incl. expat, apr-util, mikktspace, meshoptimizer, compiled Boost, libpng, libjpeg-turbo, openjpeg arm64)"
+
+# OpenSSL 1.1.1w (autobuild.xml: 1.1.1w-r4), android-arm64 target, static.
+# NOTE: 1.1.1 is EOL upstream; this matches the viewer's pin for now and
+# must be bumped (with curl) before any public APK release.
+fetch https://www.openssl.org/source/openssl-1.1.1w.tar.gz openssl-1.1.1w.tar.gz \
+  cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8
+if [ ! -f openssl-install/lib/libssl.a ]; then
+  [ -d openssl-1.1.1w ] || tar xzf openssl-1.1.1w.tar.gz
+  cd openssl-1.1.1w
+  ANDROID_NDK_HOME="$NDK" PATH="$BIN:$PATH" ./Configure android-arm64 \
+    -D__ANDROID_API__="$API" no-shared no-tests \
+    --prefix="$DEPS/openssl-install" --openssldir="$DEPS/openssl-install/ssl"
+  ANDROID_NDK_HOME="$NDK" PATH="$BIN:$PATH" make -j"${SL_JOBS:-$(nproc)}"
+  ANDROID_NDK_HOME="$NDK" PATH="$BIN:$PATH" make install_sw
+  cd ..
+fi
+# nghttp2 1.64.0 (autobuild.xml: 1.64.0-r1), library only, static.
+fetch https://github.com/nghttp2/nghttp2/releases/download/v1.64.0/nghttp2-1.64.0.tar.gz \
+  nghttp2-1.64.0.tar.gz 20e73f3cf9db3f05988996ac8b3a99ed529f4565ca91a49eb0550498e10621e8
+if [ ! -f nghttp2-build/lib/libnghttp2.a ]; then
+  [ -d nghttp2-1.64.0 ] || tar xzf nghttp2-1.64.0.tar.gz
+  cmake -S nghttp2-1.64.0 -B nghttp2-build \
+    -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM="android-$API" \
+    -DCMAKE_BUILD_TYPE=Release -DENABLE_LIB_ONLY=ON \
+    -DBUILD_STATIC_LIBS=ON -DBUILD_SHARED_LIBS=OFF -DENABLE_DOC=OFF
+  cmake --build nghttp2-build -j"${SL_JOBS:-$(nproc)}"
+fi
+# curl 7.54.1 (autobuild.xml: v7.54.1-r4) with OpenSSL + nghttp2 (HTTP/2),
+# static, library only. NOTE: 7.54.1 is from 2017 and long EOL; it matches
+# the viewer's pin (secondlife/3p-curl may carry patches not in this
+# tarball) and must be bumped before any public APK release. Configure
+# needs nghttp2's pkg-config file on PKG_CONFIG_PATH.
+fetch https://curl.se/download/curl-7.54.1.tar.gz curl-7.54.1.tar.gz \
+  cd404b808b253512dafec4fed0fb2cc98370d818a7991826c3021984fc27f9d0
+if [ ! -f curl-7.54.1/lib/.libs/libcurl.a ]; then
+  [ -d curl-7.54.1 ] || tar xzf curl-7.54.1.tar.gz
+  cd curl-7.54.1
+  PKG_CONFIG_PATH="$DEPS/nghttp2-build/lib" \
+  CC="$BIN/aarch64-linux-android${API}-clang" AR="$BIN/llvm-ar" \
+  RANLIB="$BIN/llvm-ranlib" CFLAGS="-O2 -fPIC" \
+  CPPFLAGS="-I$DEPS/openssl-install/include -I$DEPS/nghttp2-1.64.0/lib/includes -I$DEPS/nghttp2-build/lib/includes" \
+  LDFLAGS="-L$DEPS/openssl-install/lib -L$DEPS/nghttp2-build/lib" \
+  ./configure --host=aarch64-linux-android \
+    --with-ssl="$DEPS/openssl-install" --with-nghttp2="$DEPS/nghttp2-build" \
+    --enable-static --disable-shared --disable-ldap \
+    --without-libidn --without-librtmp
+  make -j"${SL_JOBS:-$(nproc)}" -C lib
+  cd ..
+fi
+# websocketpp 0.8.2 (autobuild.xml: 0.8.2.24525603568), header-only,
+# used by llcorehttp's llwebsocketmgr/lljsonrpcws.
+fetch https://github.com/zaphoyd/websocketpp/archive/refs/tags/0.8.2.tar.gz \
+  websocketpp-0.8.2.tar.gz 6ce889d85ecdc2d8fa07408d6787e7352510750daa66b5ad44aacb47bea76755
+[ -d websocketpp-0.8.2/websocketpp ] || tar xzf websocketpp-0.8.2.tar.gz
+# websocketpp 0.8.2 predates Boost.Asio's removal of io_service (gone in
+# Boost 1.90, which the viewer pins; upstream ships a patched websocketpp
+# for the same reason). Apply our own minimal compatibility rewrite to
+# the extracted headers: io_service -> io_context, io_service::strand ->
+# strand<io_context::executor_type>, io_service::work ->
+# executor_work_guard, strand::wrap -> bind_executor, io_context::post ->
+# asio::post, timer expires_from_now -> expiry()-now.
+if [ ! -f websocketpp-0.8.2/.boost190-patched ]; then
+  python3 - <<'PYEOF'
+import pathlib
+root = pathlib.Path("websocketpp-0.8.2/websocketpp")
+subs = [
+    ("lib::asio::io_service::strand",
+     "lib::asio::strand<lib::asio::io_context::executor_type>"),
+    ("lib::asio::io_service::work",
+     "lib::asio::executor_work_guard<lib::asio::io_context::executor_type>"),
+    ("lib::asio::io_service", "lib::asio::io_context"),
+    ("new lib::asio::strand<lib::asio::io_context::executor_type>(*io_service)",
+     "new lib::asio::strand<lib::asio::io_context::executor_type>(io_service->get_executor())"),
+    ("new lib::asio::executor_work_guard<lib::asio::io_context::executor_type>(*m_io_service)",
+     "new lib::asio::executor_work_guard<lib::asio::io_context::executor_type>(lib::asio::make_work_guard(*m_io_service))"),
+    ("m_strand->wrap(", "lib::asio::bind_executor(*m_strand, "),
+    ("tcon->get_strand()->wrap(", "lib::asio::bind_executor(*tcon->get_strand(), "),
+    ("m_io_service->post(", "lib::asio::post(*m_io_service, "),
+    ("lib::asio::socket_base::max_connections",
+     "lib::asio::socket_base::max_listen_connections"),
+    ("m_io_service->reset();", "m_io_service->restart();"),
+    ("""        tcp::resolver::query query(host, service);
+        tcp::resolver::iterator endpoint_iterator = r.resolve(query);
+        tcp::resolver::iterator end;
+        if (endpoint_iterator == end) {""",
+     """        tcp::resolver::results_type results = r.resolve(host, service);
+        if (results.empty()) {"""),
+    ("        listen(*endpoint_iterator,ec);",
+     "        listen(results.begin()->endpoint(),ec);"),
+    ("        tcp::resolver::query query(host,port);\n", ""),
+    ("m_resolver->async_resolve(\n                query,",
+     "m_resolver->async_resolve(\n                host, port,"),
+    ("lib::asio::ip::tcp::resolver::iterator iterator)",
+     "lib::asio::ip::tcp::resolver::results_type iterator)"),
+    ("""            lib::asio::ip::tcp::resolver::iterator it, end;
+            for (it = iterator; it != end; ++it) {
+                s << (*it).endpoint() << " ";
+            }""",
+     """            for (auto const & entry : iterator) {
+                s << entry.endpoint() << " ";
+            }"""),
+    ("->expires_from_now()",
+     "->expiry() - lib::asio::steady_timer::clock_type::now()"),
+]
+for f in root.rglob("*.hpp"):
+    t = f.read_text()
+    orig = t
+    for a, b in subs:
+        t = t.replace(a, b)
+    if t != orig:
+        f.write_text(t)
+PYEOF
+  touch websocketpp-0.8.2/.boost190-patched
+fi
+echo "deps ready in $DEPS (incl. openssl, nghttp2, curl, websocketpp, boost json arm64)"

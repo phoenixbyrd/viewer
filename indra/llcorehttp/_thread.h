@@ -91,6 +91,9 @@ public:
         TerminateThread(mNativeHandle, 0);
         // TerminateThread is asynchronous, wait a bit, if handle doesn't die, keep going.
         WaitForSingleObject(mNativeHandle, 10);
+#elif defined(ANDROID)
+        // Bionic has no pthread_cancel(); callers have already asked the
+        // thread to stop, so there is no forced-cancel fallback.
 #else
         pthread_cancel(mNativeHandle);
 #endif

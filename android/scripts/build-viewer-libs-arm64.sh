@@ -16,13 +16,16 @@ BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 CXX="$BIN/aarch64-linux-android${API}-clang++"
 OUT="${SL_OUT:-$ROOT/build-android-arm64}"; mkdir -p "$OUT"
 FLAGS="-std=c++20 -O1 -fPIC -DLL_USESYSTEMLIBS=1 -DLL_LINUX=1 -DLL_ANDROID=1 -DANDROID"
-for d in llcommon llmath llxml llfilesystem llmeshoptimizer llimage llimagej2coj llmessage llcorehttp; do
+for d in llcommon llmath llxml llfilesystem llmeshoptimizer llimage llimagej2coj llmessage llcorehttp llinventory llcharacter llprimitive; do
   FLAGS="$FLAGS -I$ROOT/indra/$d"
 done
 FLAGS="$FLAGS -I$DEPS/boost_1_90_0 -I$DEPS -I$DEPS/meshoptimizer"
 FLAGS="$FLAGS -I$DEPS/apr-1.7.6/include -I$DEPS/apr-util-1.6.3/include -I$DEPS/expat-2.6.4/lib"
 FLAGS="$FLAGS -I$DEPS/libpng-1.6.53 -I$DEPS/libjpeg-turbo-3.0.4 -I$DEPS/libjpeg-turbo-build"
 FLAGS="$FLAGS -I$DEPS/openjpeg-2.5.4/src/lib/openjp2 -I$DEPS/openjpeg-build/src/lib/openjp2"
+FLAGS="$FLAGS -I$DEPS/openssl-install/include -I$DEPS/curl-7.54.1/include"
+FLAGS="$FLAGS -I$DEPS/nghttp2-1.64.0/lib/includes -I$DEPS/nghttp2-build/lib/includes"
+FLAGS="$FLAGS -I$DEPS/websocketpp-0.8.2"
 FLAGS="$FLAGS -Wno-deprecated-declarations -Wno-unused-command-line-argument"
 LIBS="${*:-llmath llcommon llxml}"
 # Platform files that must never be compiled for Android:
