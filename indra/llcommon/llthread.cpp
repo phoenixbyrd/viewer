@@ -341,6 +341,9 @@ void LLThread::shutdown()
             TerminateThread(mNativeHandle, 0);
             // TerminateThread is asynchronous, wait a bit, if handle doesn't die, keep going.
             WaitForSingleObject(mNativeHandle, 10);
+#elif defined(ANDROID)
+            // Bionic has no pthread_cancel(); the thread was already
+            // asked to stop above, so there is no forced-cancel fallback.
 #else
             pthread_cancel(mNativeHandle);
 #endif

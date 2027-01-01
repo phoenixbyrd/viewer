@@ -227,3 +227,47 @@ tree at that commit. Numbers are from the actual source, not estimates.
 **Honest status:** there is no Android APK of the viewer yet, and none
 can exist until roadmap steps 3–4 land. Anything claiming otherwise
 would be a shell, which this port explicitly refuses to ship.
+
+---
+
+## Addendum 2027-01-01: first upstream code compiled for Android arm64
+
+Constraint (James): **Android only — no desktop target is built.**
+Desktop preservation is by construction (Android-isolated guards and
+additive files), verified by diff inspection, not desktop compilation.
+
+Toolchain: NDK 28.2.13676358, `aarch64-linux-android26-clang++`,
+`-std=c++20 -O1 -DLL_LINUX=1 -DLL_ANDROID=1 -DANDROID -DLL_USESYSTEMLIBS=1`.
+Deps (pinned in `android/scripts/build-deps-arm64.sh`, versions matching
+`autobuild.xml`): Boost 1.90.0 headers, GLM 1.0.1, SSE2NEON 1.8.0,
+xxHash 0.8.2, APR 1.7.6 (built arm64), APR-util 1.6.3 (configured arm64),
+Expat 2.6.4 (built arm64), mikktspace (secondlife/3p-mikktspace),
+meshoptimizer header. Reproduce with
+`android/scripts/build-viewer-libs-arm64.sh`.
+
+Verified results (ELF64 AArch64 objects, archived):
+- **llmath: 31/31** translation units compile.
+- **llcommon: 95/96** — only `llprofiler.cpp` excluded; it is Tracy-only
+  and upstream itself excludes it when `USE_TRACY=OFF`.
+- **llxml: 4/4**.
+- `android/mobile/` modules also compile arm64 alongside.
+- Archives: libllcommon.a 11 MB, libllmath.a 1.6 MB, libllxml.a 1.1 MB.
+
+Android-isolated source fixes (2 files, +10 lines, desktop untouched):
+- `llcommon/llthread.cpp`: bionic has no `pthread_cancel()` — guarded
+  under `#elif defined(ANDROID)` (thread already asked to stop).
+- `llcommon/llsys.cpp`: `<gnu/libc-version.h>`/`gnu_get_libc_version()`
+  are glibc-only — guarded under `#ifndef/#ifdef ANDROID`.
+
+Link status: not yet linkable into a `.so`. (1) Objects above were built
+without `-fPIC` (script now passes it; relocations
+`R_AARCH64_ADR_PREL_PG_HI21` prove the need). (2) 571 external undefined
+symbols remain, dominated by compiled Boost libraries not yet built for
+arm64 (fiber/context, process, filesystem, url, regex) plus libc/libc++,
+APR, Expat, zlib. Building those Boost libs is the next step.
+
+Still blocking a viewer APK, ranked: compiled Boost libs → remaining
+~35 third-party libs (curl/OpenSSL/SDL3/OpenAL/FreeType/…) → llwindow/
+llrender desktop-GL→GLES + 219 shaders → CEF→WebView, Havok/KDU
+proprietary → lifecycle/surface model → mobile screens. No APK exists;
+nothing has run on a phone.

@@ -60,3 +60,16 @@ Android window backend, GLES/GLSL-ES shader path) are in the audit.
 - No placeholder controls, no shell/launcher APK pretending to be the
   viewer, no feature claimed working without a test or a device check.
 - No secrets, keystores, passwords, or APKs are committed.
+
+## Update 2027-01-01: upstream libraries compiling for arm64
+
+Android only — no desktop target is built. With NDK 28.2
+(`aarch64-linux-android26`), actual upstream code now compiles:
+llmath 31/31, llcommon 95/96 (Tracy-only `llprofiler.cpp` excluded as
+upstream does with `USE_TRACY=OFF`), llxml 4/4, plus `android/mobile/`.
+Scripts: `android/scripts/build-deps-arm64.sh` (pinned deps) and
+`android/scripts/build-viewer-libs-arm64.sh`. Two Android-isolated
+bionic fixes in llcommon (pthread_cancel, glibc version). Not yet
+linkable: needs `-fPIC` rebuild (script updated) and compiled Boost
+libraries for arm64. No APK; nothing has run on a phone. Details in
+the audit addendum.

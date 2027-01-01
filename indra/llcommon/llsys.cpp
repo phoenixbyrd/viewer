@@ -81,7 +81,9 @@ using namespace llsd;
 #   include <sys/sysinfo.h>
 #   include <stdexcept>
 const char MEMINFO_FILE[] = "/proc/meminfo";
-#   include <gnu/libc-version.h>
+#   ifndef ANDROID
+#   include <gnu/libc-version.h> // glibc only; bionic has no equivalent
+#   endif
 #endif
 
 LLCPUInfo gSysCPU;
@@ -347,7 +349,11 @@ LLOSInfo::LLOSInfo() :
     boost::regex os_version_parse(OS_VERSION_MATCH_EXPRESSION);
     boost::smatch matched;
 
+#ifdef ANDROID
+    std::string glibc_version; // bionic: no glibc version to report
+#else
     std::string glibc_version(gnu_get_libc_version());
+#endif
     if ( ll_regex_match(glibc_version, matched, os_version_parse) )
     {
         LL_INFOS("AppInit") << "Using glibc version '" << glibc_version << "' as OS version" << LL_ENDL;
