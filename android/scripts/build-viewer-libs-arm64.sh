@@ -39,7 +39,7 @@ sed -e "s/@VIEWER_CHANNEL@/Second Life Test/" \
     -e "s/@VIEWER_VERSION_PATCH@/$(echo "$ver" | cut -d. -f3)/" \
     -e "s/@VIEWER_VERSION_REVISION@/0/" \
     "$ROOT/indra/newview/llversioninfovars.h.in" > "$OUT/gen/llversioninfovars.h"
-FLAGS="$FLAGS -I$OUT/gen"
+FLAGS="$FLAGS -I$OUT/gen -I$ROOT/android/app/native"
 FLAGS="$FLAGS -I$DEPS/boost_1_90_0 -I$DEPS -I$DEPS/meshoptimizer"
 FLAGS="$FLAGS -I$DEPS/apr-1.7.6/include -I$DEPS/apr-util-1.6.3/include -I$DEPS/expat-2.6.4/lib"
 FLAGS="$FLAGS -I$DEPS/libpng-1.6.53 -I$DEPS/libjpeg-turbo-3.0.4 -I$DEPS/libjpeg-turbo-build"
@@ -134,6 +134,17 @@ OK   newview/llwebrtc_android.cpp (android/fallbacks)"
     else
       r="$r
 FAIL newview/llwebrtc_android.cpp: $(grep -m1 'error:' "$OUT/newview/llwebrtc_android.log")"
+    fi
+    total=$((total+1))
+    # Android startup diagnostics (Downloads log, crash handler,
+    # status overlay; see android/app/native/sl_android_diag.h).
+    if $CXX $FLAGS -c "$ROOT/android/app/native/sl_android_diag.cpp" \
+         -o "$OUT/newview/sl_android_diag.o" >"$OUT/newview/sl_android_diag.log" 2>&1; then
+      r="$r
+OK   newview/sl_android_diag.cpp (android/app/native)"
+    else
+      r="$r
+FAIL newview/sl_android_diag.cpp: $(grep -m1 'error:' "$OUT/newview/sl_android_diag.log")"
     fi
     total=$((total+1))
   fi

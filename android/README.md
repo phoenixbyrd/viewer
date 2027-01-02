@@ -133,3 +133,14 @@ v2+v3 with a keystore outside the repo. Nothing has run on a
 phone yet — install/launch/login/render/touch are the phone
 verdict. Details in audit addendum (5) and
 android/docs/PACKAGING.md.
+
+## Update 2027-01-01 (6): android2 — black-screen candidate
+
+android1 launched to a silent black screen on James's phone
+(hidden SDL window, no swap until STATE_LOGIN_SHOW, no reachable
+log). android2 (code 2, installs over android1): visible window
+with an immediate clear+swap, status overlay, and
+Download/secondlife.log capturing Java milestones + all viewer/SDL
+log output + crash backtraces. Candidate — phone verdict pending;
+if still black, the log names where startup stopped. Details in
+audit addendum (6).

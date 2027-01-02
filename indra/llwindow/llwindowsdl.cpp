@@ -42,6 +42,9 @@
 #include "llapp.h"
 #include "llsdlinput.h"
 #include "llgamecontrol.h"
+#if defined(ANDROID)
+#include "sl_android_diag.h"
+#endif
 
 #if LL_LINUX
 #ifdef LL_GLIB
@@ -334,7 +337,16 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, mFullscreen);
+#if defined(ANDROID)
+    // android1 black screen: the window was created HIDDEN and only
+    // shown at STATE_LOGIN_SHOW, while display_startup() refuses to
+    // draw/swap a hidden window — so the whole of LLAppViewer::init()
+    // presented as a silent black surface. On Android there is one
+    // fullscreen surface; create it visible.
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, false);
+#else
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
+#endif
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, gHiDPISupport);
 
     mWindow = SDL_CreateWindowWithProperties(props);
@@ -351,6 +363,11 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
     mContext = SDL_GL_CreateContext(mWindow);
     if(!mContext)
     {
+#if defined(ANDROID)
+        sl_android_log("SDL_GL_CreateContext FAILED: %s", SDL_GetError());
+        sl_android_status("Second Life\nGraphics context failed.\n"
+                          "Log: Download/secondlife.log");
+#endif
         LL_WARNS() << "Cannot create GL context " << SDL_GetError() << LL_ENDL;
         setupFailure("GL Context creation error", "Error", OSMB_OK);
         return false;
@@ -365,6 +382,28 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
 
 #ifdef ANDROID
     {
+        int win_w = 0, win_h = 0, pix_w = 0, pix_h = 0;
+        SDL_GetWindowSize(mWindow, &win_w, &win_h);
+        SDL_GetWindowSizeInPixels(mWindow, &pix_w, &pix_h);
+        sl_android_log("window created: %dx%d (pixels %dx%d) flags=0x%x "
+                       "driver=%s GL_VENDOR=%s GL_RENDERER=%s GL_VERSION=%s "
+                       "GLSL=%s",
+                       win_w, win_h, pix_w, pix_h,
+                       (unsigned)SDL_GetWindowFlags(mWindow),
+                       SDL_GetCurrentVideoDriver(),
+                       (const char*)glGetString(GL_VENDOR),
+                       (const char*)glGetString(GL_RENDERER),
+                       (const char*)glGetString(GL_VERSION),
+                       (const char*)glGetString(GL_SHADING_LANGUAGE_VERSION));
+        sl_android_status("Second Life\nLoading\u2026");
+        // Prove the surface swaps: one visible frame immediately, so
+        // a later black screen means rendering, not presentation.
+        SDL_ShowWindow(mWindow);
+        glViewport(0, 0, pix_w, pix_h);
+        glClearColor(0.04f, 0.10f, 0.20f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        SDL_GL_SwapWindow(mWindow);
+        sl_android_log("first frame swapped (clear)");
         int profile = 0, major = 0, minor = 0;
         SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &profile);
         SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, &major);
@@ -725,7 +764,13 @@ void LLWindowSDL::close()
 
 bool LLWindowSDL::isValid()
 {
+#if defined(ANDROID)
+    // A window without a GL context renders black forever; treat it
+    // as invalid so createWindow fails loudly instead (android1).
+    return mWindow != nullptr && mContext != nullptr;
+#else
     return mWindow != nullptr;
+#endif
 }
 
 bool LLWindowSDL::getVisible() const

@@ -27,6 +27,9 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "llviewerdisplay.h"
+#if defined(ANDROID)
+#include "sl_android_diag.h"
+#endif
 
 #include "fsyspath.h"
 #include "hexdump.h"
@@ -194,6 +197,18 @@ void display_startup()
 
     if (gViewerWindow && gViewerWindow->getWindow())
     gViewerWindow->getWindow()->swapBuffers();
+#if defined(ANDROID)
+    {
+        static bool s_first_startup_frame = true;
+        if (s_first_startup_frame)
+        {
+            s_first_startup_frame = false;
+            sl_android_log("first display_startup frame swapped; "
+                           "hiding status overlay");
+            sl_android_status(nullptr);
+        }
+    }
+#endif
 
     glClear(GL_DEPTH_BUFFER_BIT);
 }

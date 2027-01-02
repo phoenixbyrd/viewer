@@ -47,6 +47,9 @@
 #include "SDL3/SDL.h"
 
 #include "llsdl.h"
+#if defined(ANDROID)
+#include "sl_android_diag.h"
+#endif
 #include "llwindowsdl.h"
 
 #ifdef LL_GLIB
@@ -188,6 +191,14 @@ static void exceptionTerminateHandler()
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 {
+#if defined(ANDROID)
+    // First: Downloads log + crash handler + status overlay, before
+    // any viewer init can block or die silently (android1 black screen).
+    sl_android_diag_init();
+    sl_android_log("SDL_AppInit argc=%d argv0=%s", argc,
+                   (argc > 0 && argv && argv[0]) ? argv[0] : "(null)");
+    sl_android_status("Second Life\nStarting\u2026");
+#endif
     // Call Tracy first thing to have it allocate memory
     // https://github.com/wolfpld/tracy/issues/196
     LL_PROFILER_FRAME_END;
@@ -214,7 +225,19 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
     SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_URL_STRING, "https://www.secondlife.com");
     SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_TYPE_STRING, "game");
 
+#if defined(ANDROID)
+    sl_android_log("calling LLAppViewer::init()");
+    sl_android_status("Second Life\nInitializing\u2026");
+#endif
     bool ok = gViewerAppPtr->init();
+#if defined(ANDROID)
+    sl_android_log("LLAppViewer::init() returned %d", (int)ok);
+    if (!ok)
+    {
+        sl_android_status("Second Life\nInitialization failed.\n"
+                          "Log: Download/secondlife.log");
+    }
+#endif
     if(!ok)
     {
         LL_WARNS() << "Application init failed." << LL_ENDL;
@@ -227,6 +250,13 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 
 SDL_AppResult SDL_AppIterate(void *appstate)
 {
+#if defined(ANDROID)
+    static int s_iterate_count = 0;
+    if (++s_iterate_count <= 3)
+    {
+        sl_android_log("SDL_AppIterate #%d", s_iterate_count);
+    }
+#endif
     // Run the application main loop
     if (!gViewerAppPtr->frame())
     {

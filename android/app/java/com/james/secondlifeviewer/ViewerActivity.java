@@ -1,6 +1,18 @@
 package com.james.secondlifeviewer;
 
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.content.ContentValues;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.os.ParcelFileDescriptor;
+import android.provider.MediaStore;
+import android.view.Gravity;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.os.Bundle;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -14,8 +26,14 @@ import android.view.WindowManager;
 import org.libsdl.app.SDLActivity;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Launcher activity for the Second Life Viewer Android port.
@@ -52,11 +70,141 @@ import java.util.List;
 public class ViewerActivity extends SDLActivity {
     private static final String TAG = "SLViewer";
 
+    // Download/secondlife.log (android2 diagnostics): created via
+    // MediaStore on API 29+ so no storage permission is needed and
+    // James can open/share it from Downloads. Its fd is passed to
+    // native as $SL_LOG_FD; sl_android_diag_init() dup2()s it onto
+    // stdout/stderr, capturing all viewer + SDL log output.
+    private static ParcelFileDescriptor sLogPfd;
+    private static OutputStream sLogStream;
+    private static TextView sStatusView;
+    private static ViewerActivity sInstance;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        sInstance = this;
+        openDownloadLog();
+        String version = "?";
+        try {
+            android.content.pm.PackageInfo info =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            version = info.versionName + " (versionCode "
+                    + info.getLongVersionCode() + ")";
+        } catch (Exception ignored) {
+        }
+        logLine("ViewerActivity.onCreate: Second Life " + version
+                + " device=" + Build.MANUFACTURER + " " + Build.MODEL
+                + " android=" + Build.VERSION.RELEASE
+                + " sdk=" + Build.VERSION.SDK_INT);
         prepareViewerEnvironment();
         super.onCreate(savedInstanceState);
         applyImmersiveMode();
+        addStatusOverlay();
+        setStatus("Second Life\nStarting\u2026");
+        logLine("ViewerActivity.onCreate done; SDL thread starting");
+    }
+
+    /** Honest startup status overlay; native hides it (null) after
+     *  the first startup frame swaps. Callable from any thread. */
+    public static void setStatus(final String text) {
+        final ViewerActivity activity = sInstance;
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (sStatusView == null) {
+                return;
+            }
+            if (text == null || text.isEmpty()) {
+                sStatusView.setVisibility(View.GONE);
+            } else {
+                sStatusView.setText(text);
+                sStatusView.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    private void addStatusOverlay() {
+        sStatusView = new TextView(this);
+        sStatusView.setTextColor(Color.WHITE);
+        sStatusView.setBackgroundColor(0xB0101418);
+        sStatusView.setTextSize(16);
+        sStatusView.setPadding(32, 24, 32, 24);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.START);
+        addContentView(sStatusView, params);
+    }
+
+    static void logLine(String message) {
+        Log.i(TAG, message);
+        if (sLogStream != null) {
+            try {
+                String ts = new SimpleDateFormat("HH:mm:ss", Locale.US)
+                        .format(new Date());
+                sLogStream.write(("[java " + ts + "] " + message + "\n")
+                        .getBytes(StandardCharsets.UTF_8));
+                sLogStream.flush();
+            } catch (Exception e) {
+                Log.w(TAG, "log write failed", e);
+            }
+        }
+    }
+
+    private void openDownloadLog() {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentResolver resolver = getContentResolver();
+                Uri collection = MediaStore.Downloads.getContentUri(
+                        MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                // Overwrite each session: delete our previous log.
+                try (Cursor cursor = resolver.query(collection,
+                        new String[]{MediaStore.Downloads._ID},
+                        MediaStore.Downloads.DISPLAY_NAME + "=? AND "
+                                + MediaStore.Downloads.RELATIVE_PATH + " LIKE ?",
+                        new String[]{"secondlife.log",
+                                Environment.DIRECTORY_DOWNLOADS + "%"}, null)) {
+                    if (cursor != null) {
+                        while (cursor.moveToNext()) {
+                            Uri old = ContentUris.withAppendedId(collection,
+                                    cursor.getLong(0));
+                            resolver.delete(old, null, null);
+                        }
+                    }
+                }
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, "secondlife.log");
+                values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
+                values.put(MediaStore.Downloads.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS);
+                Uri uri = resolver.insert(collection, values);
+                if (uri == null) {
+                    throw new IllegalStateException("MediaStore insert returned null");
+                }
+                sLogPfd = resolver.openFileDescriptor(uri, "wt");
+            } else {
+                File dir = getExternalFilesDir(null);
+                File log = new File(dir, "secondlife.log");
+                sLogPfd = ParcelFileDescriptor.open(log,
+                        ParcelFileDescriptor.MODE_CREATE
+                                | ParcelFileDescriptor.MODE_TRUNCATE
+                                | ParcelFileDescriptor.MODE_WRITE_ONLY);
+            }
+            if (sLogPfd == null) {
+                throw new IllegalStateException("no log fd");
+            }
+            // Native dup2()s this fd onto stdout/stderr. Keep our own
+            // stream on a dup so Java milestones interleave in order.
+            int fd = sLogPfd.detachFd();
+            ParcelFileDescriptor dup = ParcelFileDescriptor.fromFd(fd);
+            sLogStream = new FileOutputStream(dup.getFileDescriptor());
+            Os.setenv("SL_LOG_FD", Integer.toString(fd), true);
+            logLine("log opened: Download/secondlife.log fd=" + fd);
+        } catch (Throwable t) {
+            // Diagnostics must never block startup.
+            Log.e(TAG, "cannot open Download/secondlife.log", t);
+        }
     }
 
     @Override
@@ -114,7 +262,15 @@ public class ViewerActivity extends SDLActivity {
     }
 
     private void prepareViewerEnvironment() {
+        long startMs = System.currentTimeMillis();
+        logLine("extracting viewer data\u2026");
         File dataDir = AssetExtractor.ensureExtracted(this);
+        logLine("viewer data ready in "
+                + (System.currentTimeMillis() - startMs) + " ms: " + dataDir
+                + " settings_files.xml="
+                + new File(dataDir, "app_settings/settings_files.xml").exists()
+                + " panel_login.xml="
+                + new File(dataDir, "skins/default/xui/en/panel_login.xml").exists());
         File filesDir = getFilesDir();
         File userDir = new File(filesDir, "userdata");
         File tmpDir = new File(getCacheDir(), "tmp");

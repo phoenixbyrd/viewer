@@ -540,3 +540,61 @@ S3TC vs ETC2/ASTC unaddressed), touch controls in the real UI
 rotation/backgrounding, thermals. curl 7.54.1/OpenSSL 1.1.1w are
 EOL upstream pins and must be bumped before any public release
 beyond James's own testing.
+
+## Addendum 2027-01-01 (6): android1 black screen -> android2 candidate
+
+Phone verdict on android1 (James, screenshots): installs, launches
+to a completely black landscape screen, shows nothing; recents
+shows the Second Life icon on a black card. Process alive (surface
+present), no visible frame, no reachable log.
+
+Root-cause analysis from code (ranked):
+1. **Hidden window + no swap until login (proven mechanism).**
+   LLWindowSDL::createContext creates the SDL window with
+   SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN=true; the only show() on
+   the startup path is in STATE_LOGIN_SHOW (llstartup.cpp), and
+   display_startup() early-returns when !getVisible(), so nothing
+   draws or swaps during the whole of LLAppViewer::init() — which
+   runs entirely inside SDL_AppInit, before the first
+   SDL_AppIterate. Any slow/blocked init step (settings, fonts,
+   feature table, pipeline/shader init, spellcheck) therefore
+   presents as a silent black surface indefinitely. On desktop a
+   separate splash screen covers this; Android has none.
+2. **No diagnostics reachable.** Viewer log went to app-internal
+   storage; a black screen gave James nothing to send back.
+3. Possible contributors not provable host-side: GL context
+   creation failure (isValid() only checked mWindow, so a
+   context-less window would render black forever), shader
+   compile stalls on-device, extraction failure leaving
+   initConfiguration to LL_ERRS into an SDL message box before
+   video init. viewer-data.zip contents were verified correct
+   (settings_files.xml, panel_login.xml, fonts, ca-bundle present);
+   SDL_main/SDL_App* exports verified in the shipped libmain.so.
+
+android2 changes (Android-only guards; desktop untouched):
+- Window created visible on Android; SDL_ShowWindow + dark-blue
+  clear + swap immediately after context creation (proves
+  presentation), GL vendor/renderer/version + window/pixel size
+  logged. isValid() now requires a GL context on Android.
+- Download/secondlife.log every session (MediaStore, no storage
+  permission; overwritten each launch): Java milestones
+  (extraction timing, data-file checks), then native dup2 of the
+  log fd onto stdout/stderr capturing all LLError + SDL log
+  output, startup milestones (SDL_AppInit, init() result,
+  AppIterate, window/GL, first display_startup swap), and a
+  signal handler writing crash signal + backtrace addresses.
+- Honest status overlay ("Second Life / Starting…/Initializing…/
+  Loading…", failure text naming the log) hidden after the first
+  startup frame swaps.
+- versionCode 2, versionName 26.5.0-android2, same keystore
+  (cert d008587d…6092) — installs over android1 keeping data.
+  APK 103,490,738 bytes, sha256
+  defb1c04d1078f1f876b3ece1cf937276ff82cf1d3411f801777b080aa870a5a.
+  Verified: zipalign -P 16, apksigner v2+v3 same cert, aapt2
+  badging (label Second Life, icon, code 2), resources.arsc /
+  libmain.so / libc++_shared.so / viewer-data.zip Stored,
+  892 undefined dynamic symbols all Android system imports.
+
+Candidate only — not claimed fixed. Phone must confirm: status
+overlay + blue first frame, login screen appearance, and if still
+black, Download/secondlife.log now names the exact stopping point.
