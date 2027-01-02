@@ -27,6 +27,10 @@
 #include "llviewerprecompiledheaders.h"
 #include "lluuid.h"
 #include "llmachineid.h"
+#if defined(ANDROID)
+#include <cstdlib>
+#include <cstring>
+#endif
 #if LL_WINDOWS
 #define _WIN32_DCOM
 #include <iostream>
@@ -466,6 +470,23 @@ S32 LLMachineID::init()
             has_static_unique_id = true;
             LL_DEBUGS("AppInit") << "Using legacy serial" << LL_ENDL;
         }
+    }
+#elif defined(ANDROID)
+    // No MAC/serial access on Android (getNodeID hashed empty -> the
+    // all-zero UniqueID in James's android3 log). ViewerActivity
+    // passes Settings.Secure.ANDROID_ID (no permission needed) as
+    // $SL_ANDROID_ID; hash it to 6 bytes, never log the raw value.
+    if (const char* android_id = getenv("SL_ANDROID_ID"); android_id && *android_id)
+    {
+        LLUUID hash;
+        hash.generate(android_id);
+        memcpy(static_unique_id, hash.mData, len < 6 ? len : 6);
+        ret_code = 0;
+    }
+    else
+    {
+        unsigned char * staticPtr = (unsigned char *)(&static_unique_id[0]);
+        ret_code = LLUUID::getNodeID(staticPtr);
     }
 #else
     unsigned char * staticPtr = (unsigned char *)(&static_unique_id[0]);

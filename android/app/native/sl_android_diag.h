@@ -27,6 +27,11 @@ extern "C" {
 // Idempotent. Call first thing in SDL_AppInit, before viewer init.
 void sl_android_diag_init(void);
 
+// Reinstall the crash handler on top of the viewer's (LLApp replaces
+// it during init; android3 segfault had no backtrace). Call at
+// createContext entry and other risky milestones.
+void sl_android_reinstall_crash_handler(void);
+
 // Timestamped milestone line to the log (stderr) + logcat.
 void sl_android_log(const char* fmt, ...);
 

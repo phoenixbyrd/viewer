@@ -137,6 +137,23 @@ extern "C" void sl_android_diag_init(void)
                    "(see LLDir)");
 }
 
+extern "C" void sl_android_reinstall_crash_handler(void)
+{
+    // LLApp::setupErrorHandling() installs the viewer's signal
+    // handler after diag init, replacing ours — android3's segfault
+    // produced no backtrace. Reinstall ours on top (called from
+    // createContext entry); we log signal+backtrace, then re-raise
+    // with default disposition as before.
+    struct sigaction sa{};
+    sa.sa_sigaction = crash_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP})
+    {
+        sigaction(sig, &sa, nullptr);
+    }
+}
+
 extern "C" void sl_android_status(const char* text)
 {
     // ViewerActivity.setStatus(String) — static, thread-safe (posts to

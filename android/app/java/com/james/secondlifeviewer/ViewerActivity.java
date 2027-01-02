@@ -158,30 +158,54 @@ public class ViewerActivity extends SDLActivity {
                 ContentResolver resolver = getContentResolver();
                 Uri collection = MediaStore.Downloads.getContentUri(
                         MediaStore.VOLUME_EXTERNAL_PRIMARY);
-                // Overwrite each session: delete our previous log.
+                // Exactly ONE log file ever (James, android4): named
+                // secondlife.log in Download, replaced each launch.
+                // Query every secondlife* entry we can see (exact name,
+                // MediaStore-renamed duplicates like "secondlife (1).log",
+                // stray .txt variants), reuse the exact-name entry by
+                // truncating it, and delete all the others. Inserting a
+                // fresh entry each launch is what produced duplicates
+                // when the old delete silently missed.
+                Uri uri = null;
                 try (Cursor cursor = resolver.query(collection,
-                        new String[]{MediaStore.Downloads._ID},
-                        MediaStore.Downloads.DISPLAY_NAME + "=? AND "
-                                + MediaStore.Downloads.RELATIVE_PATH + " LIKE ?",
-                        new String[]{"secondlife.log",
-                                Environment.DIRECTORY_DOWNLOADS + "%"}, null)) {
+                        new String[]{MediaStore.Downloads._ID,
+                                MediaStore.Downloads.DISPLAY_NAME,
+                                MediaStore.Downloads.RELATIVE_PATH},
+                        MediaStore.Downloads.DISPLAY_NAME + " LIKE ?",
+                        new String[]{"secondlife%"}, null)) {
                     if (cursor != null) {
                         while (cursor.moveToNext()) {
-                            Uri old = ContentUris.withAppendedId(collection,
-                                    cursor.getLong(0));
-                            resolver.delete(old, null, null);
+                            Uri candidate = ContentUris.withAppendedId(
+                                    collection, cursor.getLong(0));
+                            String name = cursor.getString(1);
+                            String rel = cursor.getString(2);
+                            boolean inDownloads = rel != null && rel.startsWith(
+                                    Environment.DIRECTORY_DOWNLOADS);
+                            if (uri == null && inDownloads
+                                    && "secondlife.log".equals(name)) {
+                                uri = candidate; // reuse + truncate below
+                            } else if (inDownloads && name != null
+                                    && name.toLowerCase(Locale.US)
+                                            .startsWith("secondlife")) {
+                                resolver.delete(candidate, null, null);
+                            }
                         }
                     }
                 }
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Downloads.DISPLAY_NAME, "secondlife.log");
-                values.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
-                values.put(MediaStore.Downloads.RELATIVE_PATH,
-                        Environment.DIRECTORY_DOWNLOADS);
-                Uri uri = resolver.insert(collection, values);
                 if (uri == null) {
-                    throw new IllegalStateException("MediaStore insert returned null");
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, "secondlife.log");
+                    values.put(MediaStore.Downloads.MIME_TYPE,
+                            "application/octet-stream");
+                    values.put(MediaStore.Downloads.RELATIVE_PATH,
+                            Environment.DIRECTORY_DOWNLOADS);
+                    uri = resolver.insert(collection, values);
+                    if (uri == null) {
+                        throw new IllegalStateException(
+                                "MediaStore insert returned null");
+                    }
                 }
+                // "wt" truncates: new log replaces old, same single file.
                 sLogPfd = resolver.openFileDescriptor(uri, "wt");
             } else {
                 File dir = getExternalFilesDir(null);
@@ -290,6 +314,15 @@ public class ViewerActivity extends SDLActivity {
             // logs, cache live under it).
             Os.setenv("SECONDLIFE_USER_DIR", userDir.getAbsolutePath(), true);
             Os.setenv("TMPDIR", tmpDir.getAbsolutePath(), true);
+            // Stable per-app/device id for LLMachineID (was all-zero:
+            // no MAC/serial on Android). ANDROID_ID needs no permission;
+            // native hashes it, the raw value is never logged.
+            String androidId = android.provider.Settings.Secure.getString(
+                    getContentResolver(),
+                    android.provider.Settings.Secure.ANDROID_ID);
+            if (androidId != null && !androidId.isEmpty()) {
+                Os.setenv("SL_ANDROID_ID", androidId, true);
+            }
             // LLDir_Linux takes mAppRODataDir (and therefore
             // app_settings/, skins/, character/, fonts/) from cwd.
             // android.system.Os has no public chdir(), so publish the

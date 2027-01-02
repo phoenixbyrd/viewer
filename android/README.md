@@ -156,3 +156,18 @@ SDL_AppInit before any singleton, logs the milestones, and adds
 logcontrol.xml size/expat-error diagnostics. Code 3, installs over
 android2. Candidate — phone verdict pending. Details in audit
 addendum (7).
+
+## Update 2027-01-01 (8): android4 — createContext segfault candidate
+
+android3's log: main-thread fix worked, init() ran through settings,
+grid, HTTP, UI, cache, then SIGSEGV in LLWindowSDL::createContext
+after SDL's pixel-format log, before the window/GL milestone, with no
+backtrace (viewer signal handler had replaced diag's). android4:
+diag crash handler reinstalled at createContext entry, milestone per
+SDL call, SDL_GL_SHARE_WITH_CURRENT_CONTEXT only when a context is
+current, null-safe GL string logging (bionic %s NULL). Single log
+file: exactly Download/secondlife.log, reused/truncated each launch,
+all secondlife* duplicates deleted (James). Also: user-settings
+absolute-path doubling fixed, texture.entries parent recreated,
+UniqueID from hashed ANDROID_ID. Code 4, installs over android3.
+Candidate — phone verdict pending.

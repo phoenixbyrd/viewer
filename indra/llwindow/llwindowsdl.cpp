@@ -267,6 +267,15 @@ void LLWindowSDL::tryFindFullscreenSize( int &width, int &height )
 bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, bool fullscreen, bool enable_vsync)
 {
     LL_INFOS() << "createContext, fullscreen=" << fullscreen << " size=" << width << "x" << height << LL_ENDL;
+#if defined(ANDROID)
+    // android3 segfaulted in here after SDL's pixel-format log, with
+    // no backtrace (viewer handler had replaced diag's). Reinstall
+    // ours and milestone every SDL call so the next log pinpoints it.
+    sl_android_reinstall_crash_handler();
+    sl_android_log("createContext: entry %dx%d fullscreen=%d driver=%s",
+                   width, height, (int)fullscreen,
+                   SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "(null)");
+#endif
 
     // captures don't survive contexts
     mGrabbyKeyFlags = 0;
@@ -321,7 +330,15 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
     }
 
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, context_flags);
+#if defined(ANDROID)
+    // Sharing with a non-existent current context is meaningless for
+    // the first window and a suspect in the android3 createContext
+    // segfault (EGL share context = EGL_NO_CONTEXT path in SDL).
+    SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT,
+                        SDL_GL_GetCurrentContext() ? 1 : 0);
+#else
     SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1);
+#endif
 
     if(mFullscreen)
     {
@@ -349,7 +366,14 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
 #endif
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, gHiDPISupport);
 
+#if defined(ANDROID)
+    sl_android_log("createContext: calling SDL_CreateWindowWithProperties");
+#endif
     mWindow = SDL_CreateWindowWithProperties(props);
+#if defined(ANDROID)
+    sl_android_log("createContext: SDL_CreateWindowWithProperties -> %p err=%s",
+                   (void*)mWindow, SDL_GetError());
+#endif
     if (mWindow == nullptr)
     {
         LL_WARNS() << "Window creation failure. SDL: " << SDL_GetError() << LL_ENDL;
@@ -360,7 +384,14 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
     SDL_DestroyProperties(props); // Free properties once window is created
 
     // Create the context
+#if defined(ANDROID)
+    sl_android_log("createContext: calling SDL_GL_CreateContext");
+#endif
     mContext = SDL_GL_CreateContext(mWindow);
+#if defined(ANDROID)
+    sl_android_log("createContext: SDL_GL_CreateContext -> %p err=%s",
+                   (void*)mContext, SDL_GetError());
+#endif
     if(!mContext)
     {
 #if defined(ANDROID)
@@ -373,6 +404,9 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
         return false;
     }
 
+#if defined(ANDROID)
+    sl_android_log("createContext: calling SDL_GL_MakeCurrent");
+#endif
     if (!SDL_GL_MakeCurrent(mWindow, mContext))
     {
         LL_WARNS() << "Failed to make context current. SDL: " << SDL_GetError() << LL_ENDL;
@@ -390,11 +424,11 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
                        "GLSL=%s",
                        win_w, win_h, pix_w, pix_h,
                        (unsigned)SDL_GetWindowFlags(mWindow),
-                       SDL_GetCurrentVideoDriver(),
-                       (const char*)glGetString(GL_VENDOR),
-                       (const char*)glGetString(GL_RENDERER),
-                       (const char*)glGetString(GL_VERSION),
-                       (const char*)glGetString(GL_SHADING_LANGUAGE_VERSION));
+                       SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "(null)",
+                       glGetString(GL_VENDOR) ? (const char*)glGetString(GL_VENDOR) : "(null)",
+                       glGetString(GL_RENDERER) ? (const char*)glGetString(GL_RENDERER) : "(null)",
+                       glGetString(GL_VERSION) ? (const char*)glGetString(GL_VERSION) : "(null)",
+                       glGetString(GL_SHADING_LANGUAGE_VERSION) ? (const char*)glGetString(GL_SHADING_LANGUAGE_VERSION) : "(null)");
         sl_android_status("Second Life\nLoading\u2026");
         // Prove the surface swaps: one visible frame immediately, so
         // a later black screen means rendering, not presentation.

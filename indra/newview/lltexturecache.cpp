@@ -1642,7 +1642,10 @@ void LLTextureCache::purgeAllTextures(bool purge_directories)
     mTexturesSizeTotal = 0;
     mUpdatedEntryMap.clear();
 
-    // Info with 0 entries
+    // Info with 0 entries. purge_directories removed the textures
+    // dir itself; recreate it or texture.entries cannot be written
+    // (android3 log: errno 2 on first run).
+    LLFile::mkdir(mTexturesDirName);
     setEntriesHeader();
     writeEntriesHeader();
 

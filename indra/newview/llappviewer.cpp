@@ -2621,9 +2621,14 @@ bool LLAppViewer::loadSettingsFromDirectory(const std::string& location_key,
                 {
                     continue;
                 }
-                else if (!gDirUtilp->fileExists(full_settings_path))
+                else if (!gDirUtilp->fileExists(full_settings_path)
+                         && !full_settings_path.empty()
+                         && full_settings_path[0] != '/')
                 {
-                    // search in default path
+                    // search in default path (relative names only:
+                    // ClientSettingsFile is already absolute, and
+                    // re-expanding it doubled the path on Android
+                    // first run when the file did not exist yet)
                     full_settings_path = gDirUtilp->getExpandedFilename((ELLPath)path_index, full_settings_path);
                 }
             }
