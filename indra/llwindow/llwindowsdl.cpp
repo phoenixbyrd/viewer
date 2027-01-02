@@ -706,9 +706,16 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
         bmpsurface = nullptr;
     }
 
-    SDL_StartTextInput(mWindow);
 #if defined(ANDROID)
+    // Do NOT start text input here: on Android SDL_StartTextInput
+    // raises the soft keyboard immediately (android6 screenshot:
+    // keyboard up over the loading screen). Text input is started
+    // from setLanguageTextInput(), which the UI calls while a text
+    // field is focused/drawn, so the keyboard only appears for
+    // actual text entry (login fields included).
     sl_android_log("createContext: returning true");
+#else
+    SDL_StartTextInput(mWindow);
 #endif
     return true;
 }
@@ -2357,6 +2364,14 @@ void LLWindowSDL::setLanguageTextInput(const LLCoordGL& position)
     r.w = 500;
     r.h = 16;
 
+#if defined(ANDROID)
+    // Called while a text field is focused: this is the point the
+    // soft keyboard should appear (see createContext).
+    if (mWindow && !SDL_TextInputActive(mWindow))
+    {
+        SDL_StartTextInput(mWindow);
+    }
+#endif
     SDL_SetTextInputArea(mWindow, &r, 0);
 }
 

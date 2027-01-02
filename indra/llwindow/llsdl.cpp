@@ -141,6 +141,11 @@ void init_sdl(const std::string& app_name)
                        << LL_ENDL;
         }
     }
+    // Landscape only (android7): without this hint SDL's Android
+    // backend calls SDLActivity.setOrientation with its default
+    // (portrait allowed), overriding the manifest's
+    // sensorLandscape -- the android6 screenshot was portrait.
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 #endif
 
     std::initializer_list<std::tuple<uint32_t, char const*, bool>> initList=

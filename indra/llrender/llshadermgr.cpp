@@ -48,6 +48,30 @@ using std::string;
 
 LLShaderMgr * LLShaderMgr::sInstance = NULL;
 
+#ifdef ANDROID
+namespace
+{
+// Cached translated source of basic/include shaders (no main()),
+// keyed by filename, per stage. Static storage so LLShaderMgr's
+// class layout (and every TU including its header) is unchanged.
+struct AndroidBasicShader
+{
+    std::string source;
+    std::map<std::string, std::string> defines;
+    S32 texture_index_channels = -1;
+};
+std::map<std::string, AndroidBasicShader> sAndroidVertexBasics;
+std::map<std::string, AndroidBasicShader> sAndroidFragmentBasics;
+} // namespace
+
+bool LLShaderMgr::androidBasicExists(const std::string& filename, GLenum type) const
+{
+    return (type == GL_VERTEX_SHADER)
+        ? sAndroidVertexBasics.count(filename) > 0
+        : sAndroidFragmentBasics.count(filename) > 0;
+}
+#endif
+
 LLShaderMgr::LLShaderMgr()
 {
 }
@@ -456,7 +480,11 @@ void LLShaderMgr::dumpObjectLog(GLuint ret, bool warns, const std::string& filen
     }
  }
 
-GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_level, GLenum type, std::map<std::string, std::string>* defines, S32 texture_index_channels)
+GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_level, GLenum type, std::map<std::string, std::string>* defines, S32 texture_index_channels
+#ifdef ANDROID
+    , const std::vector<std::string>* prepend_basic_files
+#endif
+    )
 {
 
 // endsure work-around for missing GLSL funcs gets propogated to feature shader files (e.g. srgbF.glsl)
@@ -760,6 +788,275 @@ GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_lev
 
     // Master definition can be found in deferredUtil.glsl
     extra_code_text[extra_code_count++] = strdup("struct GBufferInfo { vec4 albedo; vec4 specular; vec3 normal; vec4 emissive; float gbufferFlag; float envIntensity; };\n");
+
+#ifdef ANDROID
+    // ---- Android/GLES shader assembly -------------------------------
+    // Basic/include shaders have no main(): desktop GL compiles them
+    // as standalone objects for glAttachShader linking, the Adreno
+    // GLES compiler rejects them ("INTERNAL ERROR: no main()
+    // function!"). So on Android a no-main file is only translated
+    // and cached here (sentinel handle 1, never attached), and a
+    // main shader is assembled as ONE translation unit:
+    //   #version 300 es + extra_code (precision/defines/indexed
+    //   diffuseLookup/GBufferInfo) + basic include bodies in attach
+    //   order (under the defines they were loaded with) + main body.
+    // Duplicate top-level declarations/structs that desktop linking
+    // merges across objects are de-duplicated (first wins).
+    {
+        LLGLESShaderTranslator& translator = gles_translator;
+        std::string body;
+        bool has_main = false;
+        GLchar line_buff[1024];
+        while (NULL != fgets((char*)line_buff, 1024, file))
+        {
+            if (strstr((const char*)line_buff, "[EXTRA_CODE_HERE]"))
+            {
+                continue; // extra_code is emitted before the body
+            }
+            std::string translated = translator.translateLine((char*)line_buff);
+            if (!has_main && translated.find("void main") != std::string::npos
+                && translated.find('(', translated.find("void main")) != std::string::npos)
+            {
+                has_main = true;
+            }
+            body += translated;
+        }
+        fclose(file);
+        for (const std::string& blocker : translator.blockers())
+        {
+            LL_WARNS("ShaderLoading") << "GLES3: " << filename
+                << " uses unsupported construct: " << blocker << LL_ENDL;
+        }
+
+        if (!has_main)
+        {
+            AndroidBasicShader basic;
+            basic.source = body;
+            if (defines)
+            {
+                basic.defines = *defines;
+            }
+            basic.texture_index_channels = texture_index_channels;
+            if (type == GL_VERTEX_SHADER)
+            {
+                sAndroidVertexBasics[filename] = basic;
+            }
+            else if (type == GL_FRAGMENT_SHADER)
+            {
+                sAndroidFragmentBasics[filename] = basic;
+            }
+            else
+            {
+                LL_WARNS("ShaderLoading") << "GLES3: no-main shader of unsupported type: " << filename << LL_ENDL;
+                return 0;
+            }
+            shader_level = try_gpu_class;
+            LL_DEBUGS("ShaderLoading") << "GLES3: cached basic include " << filename << LL_ENDL;
+            return 1; // sentinel: cached include, not a GL object
+        }
+
+        std::string source;
+        source += shader_code_text[0]; // "#version 300 es\n"
+        for (GLuint i = 0; i < extra_code_count; ++i)
+        {
+            source += extra_code_text[i];
+        }
+
+        if (prepend_basic_files && !prepend_basic_files->empty())
+        {
+            const std::map<std::string, AndroidBasicShader>& basics =
+                (type == GL_VERTEX_SHADER) ? sAndroidVertexBasics : sAndroidFragmentBasics;
+            // Defines the basics were loaded with (global attribs),
+            // restored to the program's defines afterwards so the
+            // main body sees exactly its desktop define set.
+            std::map<std::string, std::string> basic_defines;
+            for (const std::string& basic_name : *prepend_basic_files)
+            {
+                auto it = basics.find(basic_name);
+                if (it == basics.end())
+                {
+                    LL_WARNS("ShaderLoading") << "GLES3: basic include not cached: " << basic_name
+                        << " (needed by " << filename << ")" << LL_ENDL;
+                    return 0;
+                }
+                for (const auto& kv : it->second.defines)
+                {
+                    basic_defines[kv.first] = kv.second;
+                }
+            }
+            for (const auto& kv : basic_defines)
+            {
+                source += "#undef " + kv.first + "\n#define " + kv.first + " " + kv.second + "\n";
+            }
+            for (const std::string& basic_name : *prepend_basic_files)
+            {
+                source += "// ---- basic include: " + basic_name + " ----\n";
+                source += basics.find(basic_name)->second.source;
+                source += "\n";
+            }
+            for (const auto& kv : basic_defines)
+            {
+                source += "#undef " + kv.first + "\n";
+                if (defines)
+                {
+                    auto dit = defines->find(kv.first);
+                    if (dit != defines->end())
+                    {
+                        source += "#define " + dit->first + " " + dit->second + "\n";
+                    }
+                }
+            }
+        }
+        source += "// ---- main shader: " + filename + " ----\n";
+        source += body;
+
+        // De-duplicate top-level declarations and struct definitions
+        // that desktop linking merges across shader objects.
+        {
+            std::string deduped;
+            std::map<std::string, bool> seen_decl;
+            std::map<std::string, bool> seen_struct;
+            int depth = 0;
+            bool skipping_struct = false;
+            size_t pos = 0;
+            while (pos < source.size())
+            {
+                size_t nl = source.find('\n', pos);
+                if (nl == std::string::npos) nl = source.size() - 1;
+                std::string line = source.substr(pos, nl - pos + 1);
+                pos = nl + 1;
+                // trimmed, comment-stripped view for matching
+                std::string code = line;
+                size_t cpos = code.find("//");
+                if (cpos != std::string::npos) code = code.substr(0, cpos);
+                std::string trimmed;
+                {
+                    size_t b = code.find_first_not_of(" \t\r\n");
+                    size_t e = code.find_last_not_of(" \t\r\n");
+                    if (b != std::string::npos) trimmed = code.substr(b, e - b + 1);
+                }
+                int line_depth = depth;
+                for (char ch : code)
+                {
+                    if (ch == '{') depth++;
+                    else if (ch == '}') depth--;
+                }
+                if (skipping_struct)
+                {
+                    if (depth <= 0)
+                    {
+                        depth = 0;
+                        skipping_struct = false;
+                    }
+                    continue;
+                }
+                if (line_depth == 0 && trimmed.rfind("struct ", 0) == 0
+                    && trimmed.find(';') == std::string::npos)
+                {
+                    std::string name = trimmed.substr(7);
+                    size_t sp = name.find_first_of(" \t{");
+                    if (sp != std::string::npos) name = name.substr(0, sp);
+                    if (seen_struct.count(name))
+                    {
+                        skipping_struct = true;
+                        if (depth <= 0)
+                        {
+                            depth = 0;
+                            skipping_struct = false;
+                        }
+                        continue;
+                    }
+                    seen_struct[name] = true;
+                }
+                else if (line_depth == 0 && !trimmed.empty() && trimmed.back() == ';'
+                    && trimmed[0] != '#')
+                {
+                    // Normalize: collapse whitespace, drop layout(...)
+                    std::string key;
+                    bool last_space = false;
+                    for (char ch : trimmed)
+                    {
+                        if (ch == ' ' || ch == '\t')
+                        {
+                            if (!last_space) key += ' ';
+                            last_space = true;
+                        }
+                        else
+                        {
+                            key += ch;
+                            last_space = false;
+                        }
+                    }
+                    if (key.rfind("layout(", 0) == 0)
+                    {
+                        size_t close = key.find(')');
+                        if (close != std::string::npos)
+                        {
+                            key = key.substr(close + 1);
+                            size_t b = key.find_first_not_of(" ");
+                            if (b != std::string::npos) key = key.substr(b);
+                        }
+                    }
+                    bool is_decl = key.rfind("uniform ", 0) == 0
+                        || key.rfind("in ", 0) == 0
+                        || key.rfind("out ", 0) == 0
+                        || key.rfind("flat in ", 0) == 0
+                        || key.rfind("flat out ", 0) == 0
+                        || key.rfind("smooth in ", 0) == 0
+                        || key.rfind("smooth out ", 0) == 0
+                        || key.rfind("const ", 0) == 0;
+                    bool is_prototype = !is_decl
+                        && key.find('(') != std::string::npos
+                        && key.find('=') == std::string::npos;
+                    if ((is_decl || is_prototype) && seen_decl.count(key))
+                    {
+                        continue; // duplicate merged by desktop linker
+                    }
+                    if (is_decl || is_prototype)
+                    {
+                        seen_decl[key] = true;
+                    }
+                }
+                deduped += line;
+            }
+            source = deduped;
+        }
+
+        GLuint ret = glCreateShader(type);
+        if (!ret)
+        {
+            LL_WARNS("ShaderLoading") << "GLES3: glCreateShader failed for " << filename << LL_ENDL;
+            return 0;
+        }
+        const GLchar* src = source.c_str();
+        glShaderSource(ret, 1, &src, NULL);
+        glCompileShader(ret);
+        GLint success = GL_TRUE;
+        glGetShaderiv(ret, GL_COMPILE_STATUS, &success);
+        if (success == GL_FALSE)
+        {
+            LL_WARNS("ShaderLoading") << "GLSL Compilation Error (" << filename << "):" << LL_ENDL;
+            dumpObjectLog(ret, true, open_file_name);
+            glDeleteShader(ret);
+            if (shader_level > 1)
+            {
+                shader_level--;
+                return loadShaderFile(filename, shader_level, type, defines, texture_index_channels, prepend_basic_files);
+            }
+            return 0;
+        }
+        if (type == GL_VERTEX_SHADER)
+        {
+            mVertexShaderObjects[filename] = ret;
+        }
+        else if (type == GL_FRAGMENT_SHADER)
+        {
+            mFragmentShaderObjects[filename] = ret;
+        }
+        shader_level = try_gpu_class;
+        return ret;
+    }
+#endif // ANDROID
 
     //copy file into memory
     enum {

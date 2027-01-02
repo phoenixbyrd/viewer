@@ -355,7 +355,17 @@ public:
     void dumpShaderSource(U32 shader_code_count, GLchar** shader_code_text);
     bool    linkProgramObject(GLuint obj, bool suppress_errors = false);
     bool    validateProgramObject(GLuint obj);
-    GLuint loadShaderFile(const std::string& filename, S32 & shader_level, GLenum type, std::map<std::string, std::string>* defines = NULL, S32 texture_index_channels = -1);
+    GLuint loadShaderFile(const std::string& filename, S32 & shader_level, GLenum type, std::map<std::string, std::string>* defines = NULL, S32 texture_index_channels = -1
+#ifdef ANDROID
+        // Android/GLES: basic "include" shaders (no main()) cannot be
+        // compiled as standalone shader objects -- the Adreno GLES
+        // compiler rejects them ("no main() function") even though
+        // desktop GL accepts them for later glAttachShader linking.
+        // Instead their translated source is cached (see below) and
+        // prepended to the program's main shader for the stage.
+        , const std::vector<std::string>* prepend_basic_files = NULL
+#endif
+        );
 
     // Implemented in the application to actually point to the shader directory.
     virtual std::string getShaderDirPrefix(void) = 0; // Pure Virtual
@@ -374,6 +384,12 @@ public:
     // Map of shader names to compiled
     std::map<std::string, GLuint> mVertexShaderObjects;
     std::map<std::string, GLuint> mFragmentShaderObjects;
+
+#ifdef ANDROID
+    // Basic/include shader source cache lives in llshadermgr.cpp
+    // (static storage, so this class layout is unchanged).
+    bool androidBasicExists(const std::string& filename, GLenum type) const;
+#endif
 
     //global (reserved slot) shader parameters
     std::vector<std::string> mReservedAttribs;

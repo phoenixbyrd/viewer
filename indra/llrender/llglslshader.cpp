@@ -25,6 +25,9 @@
  */
 
 #include "linden_common.h"
+#ifdef ANDROID
+#include <algorithm>
+#endif
 
 #include "llglslshader.h"
 
@@ -410,6 +413,25 @@ void LLGLSLShader::unloadInternal()
     stop_glerror();
 }
 
+#ifdef ANDROID
+namespace
+{
+// Per-program basic/include lists (vertex, fragment) in attach
+// order. Static storage keyed by shader object so LLGLSLShader's
+// class layout is unchanged; cleared at each createShader().
+std::map<const LLGLSLShader*, std::pair<std::vector<std::string>, std::vector<std::string>>>&
+androidBasicsMap()
+{
+    static std::map<const LLGLSLShader*, std::pair<std::vector<std::string>, std::vector<std::string>>> sMap;
+    return sMap;
+}
+std::pair<std::vector<std::string>, std::vector<std::string>>& androidBasicsFor(const LLGLSLShader* shader)
+{
+    return androidBasicsMap()[shader];
+}
+} // namespace
+#endif
+
 bool LLGLSLShader::createShader()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_SHADER;
@@ -451,12 +473,80 @@ bool LLGLSLShader::createShader()
 
     mUsingBinaryProgram =  LLShaderMgr::instance()->loadCachedProgramBinary(this);
 
+#ifdef ANDROID
+    // Record basic/include shaders first (attach*Object only records
+    // names on Android); they are prepended to each stage's main
+    // shader source in loadShaderFile. This also settles
+    // mIndexedTextureChannels before compilation.
+    androidBasicsFor(this).first.clear();
+    androidBasicsFor(this).second.clear();
+    if (!LLShaderMgr::instance()->attachShaderFeatures(this))
+    {
+        unloadInternal();
+        return false;
+    }
+#endif
+
     if (!mUsingBinaryProgram)
     {
 #if DEBUG_SHADER_INCLUDES
         fprintf(stderr, "--- %s ---\n", mName.c_str());
 #endif // DEBUG_SHADER_INCLUDES
 
+#ifdef ANDROID
+        // Compile each main shader with its stage's basics prepended.
+        // A no-main file in mShaderFiles (e.g. deferred/SMAA.glsl)
+        // comes back as sentinel 1 with its source cached; collect
+        // those and recompile the stage's main shader including them.
+        std::vector<std::string> extra_vertex = androidBasicsFor(this).first;
+        std::vector<std::string> extra_fragment = androidBasicsFor(this).second;
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            bool found_include = false;
+            std::vector<GLuint> handles;
+            for (auto& file : mShaderFiles)
+            {
+                const std::vector<std::string>* prepend =
+                    (file.second == GL_VERTEX_SHADER) ? &extra_vertex : &extra_fragment;
+                GLuint shaderhandle = LLShaderMgr::instance()->loadShaderFile(
+                    file.first, mShaderLevel, file.second, &mDefines,
+                    mFeatures.mIndexedTextureChannels, prepend);
+                if (shaderhandle == 1)
+                {
+                    // Cached include; add to its stage's prepend list
+                    // (unless already there) and recompile next pass.
+                    std::vector<std::string>& list =
+                        (file.second == GL_VERTEX_SHADER) ? extra_vertex : extra_fragment;
+                    if (std::find(list.begin(), list.end(), file.first) == list.end())
+                    {
+                        list.push_back(file.first);
+                        found_include = true;
+                    }
+                }
+                else if (shaderhandle)
+                {
+                    handles.push_back(shaderhandle);
+                }
+                else
+                {
+                    success = false;
+                }
+            }
+            if (found_include && pass == 0)
+            {
+                for (GLuint h : handles)
+                {
+                    glDeleteShader(h);
+                }
+                continue;
+            }
+            for (GLuint h : handles)
+            {
+                attachObject(h);
+            }
+            break;
+        }
+#else
         //compile new source
         vector< pair<string, GLenum> >::iterator fileIter = mShaderFiles.begin();
         for (; fileIter != mShaderFiles.end(); fileIter++)
@@ -472,14 +562,17 @@ bool LLGLSLShader::createShader()
                 success = false;
             }
         }
+#endif
     }
 
+#ifndef ANDROID
     // Attach existing objects
     if (!LLShaderMgr::instance()->attachShaderFeatures(this))
     {
         unloadInternal();
         return false;
     }
+#endif
     // Map attributes and uniforms
     if (success)
     {
@@ -587,6 +680,17 @@ void dumpAttachObject(const char* func_name, GLuint program_object, const std::s
 
 bool LLGLSLShader::attachVertexObject(std::string object_path)
 {
+#ifdef ANDROID
+    // Basic/include source is prepended to the main vertex shader
+    // (see llshadermgr.h); just record it in attach order.
+    if (LLShaderMgr::instance()->androidBasicExists(object_path, GL_VERTEX_SHADER))
+    {
+        androidBasicsFor(this).first.push_back(object_path);
+        return true;
+    }
+    LL_SHADER_LOADING_WARNS() << "Attempting to attach basic vertex shader: '" << object_path << "' that hasn't been loaded." << LL_ENDL;
+    return false;
+#else
     if (LLShaderMgr::instance()->mVertexShaderObjects.count(object_path) > 0)
     {
         stop_glerror();
@@ -602,6 +706,7 @@ bool LLGLSLShader::attachVertexObject(std::string object_path)
         LL_SHADER_LOADING_WARNS() << "Attempting to attach shader object: '" << object_path << "' that hasn't been compiled." << LL_ENDL;
         return false;
     }
+#endif
 }
 
 bool LLGLSLShader::attachFragmentObject(std::string object_path)
@@ -609,6 +714,15 @@ bool LLGLSLShader::attachFragmentObject(std::string object_path)
     if(mUsingBinaryProgram)
         return true;
 
+#ifdef ANDROID
+    if (LLShaderMgr::instance()->androidBasicExists(object_path, GL_FRAGMENT_SHADER))
+    {
+        androidBasicsFor(this).second.push_back(object_path);
+        return true;
+    }
+    LL_SHADER_LOADING_WARNS() << "Attempting to attach basic fragment shader: '" << object_path << "' that hasn't been loaded." << LL_ENDL;
+    return false;
+#else
     if (LLShaderMgr::instance()->mFragmentShaderObjects.count(object_path) > 0)
     {
         stop_glerror();
@@ -624,6 +738,7 @@ bool LLGLSLShader::attachFragmentObject(std::string object_path)
         LL_SHADER_LOADING_WARNS() << "Attempting to attach shader object: '" << object_path << "' that hasn't been compiled." << LL_ENDL;
         return false;
     }
+#endif
 }
 
 void LLGLSLShader::attachObject(GLuint object)

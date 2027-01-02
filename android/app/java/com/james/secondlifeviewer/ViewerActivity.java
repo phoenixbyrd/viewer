@@ -1,6 +1,7 @@
 package com.james.secondlifeviewer;
 
 import android.content.ContentResolver;
+import android.content.pm.ActivityInfo;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.database.Cursor;
@@ -82,6 +83,10 @@ public class ViewerActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Landscape only (android7): manifest pins sensorLandscape
+        // and native sets SDL_HINT_ORIENTATIONS; request it here too
+        // so nothing (SDL defaults included) puts us in portrait.
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         sInstance = this;
         openDownloadLog();
         String version = "?";

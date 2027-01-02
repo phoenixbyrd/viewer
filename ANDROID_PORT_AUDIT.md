@@ -725,3 +725,62 @@ aapt2 label Second Life/icon/code 6, resources.arsc + libmain.so +
 libc++_shared.so + viewer-data.zip Stored, llwindow+newview
 696/696 TUs, --no-undefined link. Candidate only — phone must
 confirm window/GL milestones, first frame, login screen.
+
+## Addendum 2027-01-01 (9): android7 basic-shader GLES fix
+
+James's android6 screenshot/log: UI renders (status overlay, Fatal
+Error dialog), GL up on Qualcomm Adreno 750, OpenGL ES 3.2, then
+basic shader windlight/atmosphericsVarsV.glsl fails compile:
+"INTERNAL ERROR: no main() function!" setShaders fatal +
+intentional crash in LLViewerShaderMgr::setShaders <-
+LLPipeline::init <- initWindow.
+
+Root cause: basic/include shaders (34 files: atmospherics, lighting,
+deferred utils, skinning, texture utils...) have no main(); desktop
+GL compiles them as standalone objects and glAttachShader-links them
+with the program's main shader. The Adreno GLES compiler rejects
+no-main shader objects at compile time. All 34 audited: none has
+main(); only lighting/light*F declare a fragment output
+(frag_color), the rest declare varyings/uniforms/functions.
+
+Fix (Android-isolated, desktop path unchanged): loadShaderFile on
+Android translates and caches no-main files (sentinel handle 1,
+never attached); LLGLSLShader::createShader records the program's
+basic includes first (attach*Object only records names, in attach
+order, and settles indexed-texture channels), then each stage's
+main shader is assembled as ONE GLSL ES translation unit:
+#version 300 es + extra_code (precision, stage/GBUFFER defines,
+program defines, indexed diffuseLookup, GBufferInfo) + basic bodies
+under the defines they were loaded with (global attribs; program
+defines restored afterwards) + main body. Duplicate top-level
+declarations/prototypes and duplicate struct definitions (e.g.
+TerrainMix/PBRMix in pbrterrainUtilF + pbrterrainF) that desktop
+linking merges across objects are de-duplicated, first wins. A
+no-main file inside mShaderFiles (deferred/SMAA.glsl) is detected
+and folded into its stage on a second pass. Cache/per-program lists
+live in static storage so LLShaderMgr/LLGLSLShader class layouts
+are unchanged. Host checks: translator harness 219 shaders, 214
+clean / 5 blocked (all version-gated off); assembly simulation over
+representative deferred/water/avatar/terrain programs: exactly one
+main, no duplicate function definitions (one overload pair), structs
+de-duplicated. On-device Adreno compile remains ground truth.
+
+Orientation/keyboard (android6 screenshot was portrait with keyboard
+up despite sensorLandscape manifest): SDL's Android backend was
+overriding orientation from its default hint, and createContext
+called SDL_StartTextInput unconditionally, raising the soft
+keyboard at startup. android7 sets SDL_HINT_ORIENTATIONS=
+"LandscapeLeft LandscapeRight" in init_sdl, ViewerActivity requests
+sensorLandscape explicitly, and text input starts only from
+setLanguageTextInput() (called while a text field is focused/drawn),
+so the keyboard appears for login/text entry, not at startup.
+
+android7: code 7, 26.5.0-android7, same keystore, installs over
+android6 (rollback kept). APK 103,503,026 bytes, sha256
+f4cd3a6b89569073f707c058282872ec26d6f40fb93e1335d0685edb4cdbbb80.
+Verified: zipalign -P 16, apksigner v2+v3 cert d008587d...6092,
+aapt2 label Second Life/icon/code 7/arm64-v8a, resources.arsc +
+libmain.so + libc++_shared.so + viewer-data.zip Stored,
+--no-undefined link, 0 undefined symbols beyond Android system
+imports. Candidate only — phone must confirm landscape, no keyboard
+at startup, basic shaders load, login screen.
