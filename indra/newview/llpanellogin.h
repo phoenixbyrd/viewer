@@ -50,6 +50,8 @@ public:
 
     void draw();
 
+    virtual void reshape(S32 width, S32 height, bool called_from_parent = true);
+
     virtual void setFocus( bool b );
 
     static void show(const LLRect &rect,

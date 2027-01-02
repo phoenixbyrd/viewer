@@ -574,6 +574,12 @@ bool LLPresetsManager::createDefaultCameraPreset(std::string preset_name, bool f
     {
         std::string template_name = preset_name.substr(0, preset_name.size() - PRESETS_VIEW_SUFFIX.size());
         std::string default_template_file = gDirUtilp->getExpandedFilename(LL_PATH_APP_SETTINGS, PRESETS_CAMERA, template_name + ".xml");
+#ifdef ANDROID
+        // presets/camera under the per-account dir may not exist
+        // yet on first login; copy failed with errno 2 (android9 log).
+        LLFile::mkdir(gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, PRESETS_DIR));
+        LLFile::mkdir(gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, PRESETS_DIR, PRESETS_CAMERA));
+#endif
         return LLFile::copy(default_template_file, preset_file);
     }
     return false;

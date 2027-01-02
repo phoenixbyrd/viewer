@@ -1,0 +1,409 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<!-- Android mobile login layout (landscape, touch).
+     Overlaid over skins/default/xui/en/panel_login.xml at APK
+     packaging time only (build-apk-arm64.sh); desktop XUI is
+     untouched. Same control names/callbacks as upstream: the
+     desktop two-pane layout (300px form + 690px web page, 768px
+     tall) overflowed the phone's ~890x410 scaled window and
+     clipped the Log in button, and the web pane is black on
+     Android (no CEF media). This is a centered 800x300 card,
+     two columns, large touch targets, login_html kept 1x1
+     hidden so LLPanelLogin's media observer still binds. -->
+<panel
+  follows="all"
+  height="768"
+  layout="topleft"
+  name="panel_login"
+  focus_root="true"
+  background_visible="true"
+  bg_opaque_color="DkGrayLogin"
+  background_opaque="true"
+  width="1024">
+  <panel.string
+    name="forgot_password_url">
+    http://secondlife.com/account/request.php
+  </panel.string>
+  <panel.string
+    name="sign_up_url">
+    https://join.secondlife.com/
+  </panel.string>
+  <layout_stack
+   follows="all"
+   layout="topleft"
+   orientation="horizontal"
+   name="main_stack"
+   border_size="0"
+   animate="false"
+   top="0"
+   left="0"
+   height="768"
+   width="1024">
+    <layout_panel
+     auto_resize="true"
+     user_resize="false"
+     layout="topleft"
+     name="left_spacer"
+     background_visible="false"
+     min_width="0"
+     expanded_min_dim="0"
+     width="1">
+    </layout_panel>
+    <layout_panel
+     auto_resize="false"
+     user_resize="false"
+     layout="topleft"
+     name="center_stage"
+     background_visible="false"
+     width="800"
+     height="768">
+      <layout_stack
+       follows="all"
+       layout="topleft"
+       orientation="vertical"
+       name="ui_stack"
+       border_size="0"
+       animate="false"
+       top="0"
+       left="0"
+       height="768"
+       width="800">
+        <layout_panel
+         auto_resize="true"
+         user_resize="false"
+         layout="topleft"
+         name="top_spacer"
+         background_visible="false"
+         min_height="0"
+         expanded_min_dim="0"
+         height="1">
+        </layout_panel>
+        <layout_panel
+         auto_resize="false"
+         user_resize="false"
+         layout="topleft"
+         name="ui_container"
+         width="800"
+         height="300"
+         background_visible="true"
+         bg_opaque_color="PanelDark"
+         background_opaque="true">
+          <!-- left column: logo, help, create account -->
+          <icon
+           height="106"
+           width="220"
+           image_name="login_sl_logo_horizontal"
+           layout="topleft"
+           follows="left|top"
+           left="50"
+           top="24"
+           name="sl_logo_small" />
+          <text
+           follows="left|top"
+           font="SansSerifMedium"
+           text_color="EmphasisColor"
+           height="20"
+           name="forgot_password_text"
+           left="50"
+           top="142"
+           width="220"
+           halign="center">
+           Need help logging in?
+          </text>
+          <button
+           follows="left|top"
+           image_unselected="PushButton_Sign"
+           image_pressed="PushButton_Sign_Pressed"
+           image_hover_unselected="PushButton_Sign_Over"
+           label="Create account"
+           label_color="White"
+           label_color_disabled="Black"
+           font="SansSerifMedium"
+           font.style="BOLD"
+           name="sign_btn"
+           draw_focus_border="false"
+           hover_hand_cursor="true"
+           width="220"
+           height="38"
+           left="50"
+           top="170"
+           pad_bottom="1" />
+          <!-- right column: credentials -->
+          <icon
+           left="380"
+           top="16"
+           width="380"
+           height="38"
+           image_name="TextField_Active"
+           layout="topleft"
+           follows="left|top"
+           name="text_field_bg1" />
+          <combo_box
+           left="380"
+           top="16"
+           allow_text_entry="true"
+           follows="left|top"
+           layout="topleft"
+           height="38"
+           label="Username"
+           combo_editor.font="SansSerifLarge"
+           max_chars="128"
+           combo_editor.commit_on_focus_lost="false"
+           combo_editor.prevalidator="ascii"
+           tool_tip="The username you chose when you registered, like bobsmith12 or Steller Sunshine"
+           name="username_combo"
+           width="380">
+              <combo_box.combo_button
+               image_overlay="ComboButton_Arrow"
+               image_overlay_right_delta="10"
+               image_unselected="ComboButton_Transparent"
+               hover_glow_amount="0"
+               image_selected="ComboButton_Transparent"
+               image_disabled="ComboButton_Transparent" />
+              <combo_box.combo_editor
+               background_image="TextField_Transparent"
+               background_image_disabled="TextField_Transparent"
+               background_image_focused="TextField_Transparent"
+               draw_focus_border="false"
+               text_pad_left="8"
+               bg_image_always_focused="true"/>
+          </combo_box>
+          <check_box
+           follows="left|top"
+           font="SansSerifMedium"
+           label_text.text_color="White"
+           layout="topleft"
+           left="380"
+           top="56"
+           height="24"
+           label="Remember username"
+           word_wrap="down"
+           check_button.bottom="3"
+           name="remember_name"
+           tool_tip="Already remembered user can be forgotten from Me &gt; Preferences &gt; Advanced &gt; Remembered Usernames."
+           width="220">
+              <check_box.label_text left="23"/>
+              <check_box.check_button
+               image_selected="Checkbox_Slim_On"
+               image_unselected="Checkbox_Slim_Off"
+               image_pressed="Checkbox_Slim_Off"
+               image_pressed_selected="Checkbox_Slim_Off"/>
+          </check_box>
+          <line_editor
+           follows="left|top"
+           height="38"
+           left="380"
+           top="86"
+           max_length_chars="16"
+           text_pad_left="8"
+           name="password_edit"
+           label="Password"
+           bg_image_always_focused="true"
+           font="SansSerifLarge"
+           is_password="true"
+           select_on_focus="true"
+           draw_focus_border="false"
+           commit_on_focus_lost="false"
+           width="380" />
+          <check_box
+           control_name="RememberPassword"
+           follows="left|top"
+           font="SansSerifMedium"
+           label_text.text_color="White"
+           height="24"
+           left="380"
+           top="126"
+           label="Remember password"
+           word_wrap="down"
+           check_button.bottom="3"
+           name="remember_password"
+           width="220">
+              <check_box.label_text left="23"/>
+              <check_box.check_button
+               image_selected="Checkbox_Slim_On"
+               image_unselected="Checkbox_Slim_Off"
+               image_pressed="Checkbox_Slim_Off"
+               image_pressed_selected="Checkbox_Slim_Off"/>
+          </check_box>
+          <text
+           follows="left|top"
+           font="SansSerif"
+           text_color="White"
+           height="16"
+           name="location_text"
+           left="380"
+           top="156"
+           width="160"
+           valign="center">
+           Start here
+          </text>
+          <icon
+           left="380"
+           top="174"
+           width="380"
+           height="38"
+           image_name="TextField_Active"
+           layout="topleft"
+           follows="left|top"
+           name="text_field_bg2" />
+          <combo_box
+           allow_text_entry="true"
+           control_name="NextLoginLocation"
+           follows="left|top"
+           label="My favorite places"
+           height="38"
+           max_chars="128"
+           combo_editor.font="SansSerifLarge"
+           left="380"
+           top="174"
+           name="start_location_combo"
+           width="380"
+           combo_button.scale_image="true">
+              <combo_box.combo_button
+               image_overlay="ComboButton_Arrow"
+               hover_glow_amount="0"
+               image_overlay_right_delta="10"
+               image_unselected="ComboButton_Transparent"
+               image_selected="ComboButton_Transparent"
+               image_disabled="ComboButton_Transparent" />
+              <combo_box.combo_editor
+               background_image="TextField_Transparent"
+               background_image_disabled="TextField_Transparent"
+               background_image_focused="TextField_Transparent"
+               draw_focus_border="false"
+               text_pad_left="8"
+               bg_image_always_focused="true"/>
+             <combo_box.item
+              label="My last location"
+              name="MyLastLocation"
+              value="last" />
+             <combo_box.item
+              label="My home"
+              name="MyHome"
+              value="home" />
+          </combo_box>
+          <!-- bottom row: grid (left) + Log in (right) -->
+          <layout_stack
+           follows="left|top"
+           layout="topleft"
+           orientation="horizontal"
+           name="login_stack"
+           border_size="0"
+           animate="false"
+           top="224"
+           left="0"
+           height="64"
+           width="800">
+            <layout_panel
+             auto_resize="false"
+             user_resize="false"
+             layout="topleft"
+             name="grid_panel"
+             background_visible="false"
+             height="64"
+             width="340">
+              <text
+               follows="left|top"
+               font="SansSerif"
+               text_color="white"
+               height="14"
+               name="grid_text"
+               top="0"
+               left="50"
+               width="120"
+               valign="center">
+               Grid
+              </text>
+              <combo_box
+               allow_text_entry="false"
+               font="SansSerifTiny"
+               follows="left|top"
+               height="38"
+               top="16"
+               left="50"
+               max_chars="128"
+               label="Select grid"
+               layout="topleft"
+               name="server_combo"
+               width="220">
+                 <combo_box.drop_down_button
+                  pad_bottom="1"
+                  pad_left="10"
+                  font="SansSerifLarge"
+                  label_color="Black"
+                  label_color_selected="Black"
+                  draw_focus_border="false"
+                  image_overlay="ComboButton_Arrow"
+                  image_overlay_right_delta="10"
+                  image_unselected="TextField_Active"
+                  image_selected="TextField_Active"
+                  image_pressed="TextField_Active"
+                  image_pressed_selected="TextField_Active"/>
+              </combo_box>
+            </layout_panel>
+            <layout_panel
+             auto_resize="false"
+             user_resize="false"
+             layout="topleft"
+             name="login_panel"
+             background_visible="false"
+             height="64"
+             width="460">
+              <button
+               follows="left|top"
+               image_unselected="PushButton_Login"
+               image_pressed="PushButton_Login_Pressed"
+               image_hover_unselected="PushButton_Login_Over"
+               label="Log in"
+               label_color="Black"
+               label_color_disabled="Black"
+               font="SansSerifLarge"
+               font.style="BOLD"
+               name="connect_btn"
+               draw_focus_border="false"
+               hover_hand_cursor="true"
+               enabled="true"
+               width="380"
+               height="52"
+               left="40"
+               top="6"
+               pad_bottom="1" />
+            </layout_panel>
+          </layout_stack>
+          <web_browser
+            tab_stop="false"
+            trusted_content="true"
+            bg_opaque_color="PanelDark"
+            border_visible="false"
+            follows="left|top"
+            left="0"
+            top="299"
+            width="1"
+            height="1"
+            visible="false"
+            name="login_html"
+            start_url="" />
+        </layout_panel>
+        <layout_panel
+         auto_resize="true"
+         user_resize="false"
+         layout="topleft"
+         name="bottom_spacer"
+         background_visible="false"
+         min_height="0"
+         expanded_min_dim="0"
+         height="1">
+        </layout_panel>
+      </layout_stack>
+    </layout_panel>
+    <layout_panel
+     auto_resize="true"
+     user_resize="false"
+     layout="topleft"
+     name="right_spacer"
+     background_visible="false"
+     min_width="0"
+     expanded_min_dim="0"
+     width="1">
+    </layout_panel>
+  </layout_stack>
+</panel>

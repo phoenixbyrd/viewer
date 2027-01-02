@@ -373,6 +373,15 @@ void LLProgressView::initStartTexture(S32 location_id, bool is_in_production)
         LL_INFOS("AppInit") << "Bitmap load disabled" << LL_ENDL;
         return;
     }
+#ifdef ANDROID
+    else if (!gDirUtilp->fileExists(temp_str))
+    {
+        // First run: no saved start-screen bitmap yet. Expected,
+        // not a load failure; black fallback below applies.
+        LL_INFOS("AppInit") << "No start bitmap yet (first run)" << LL_ENDL;
+        gStartTexture = NULL;
+    }
+#endif
     else if (!start_image_frmted->load(temp_str))
     {
         LL_WARNS("AppInit") << "Bitmap load failed" << LL_ENDL;

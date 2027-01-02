@@ -3372,7 +3372,17 @@ bool LLViewerShaderMgr::loadShadersInterface()
         success = success && gDebugProgram.createShader();
     }
 
+#ifdef ANDROID
+    // Geometry-shader normal debug is a developer feature; Adreno
+    // GLES rejects it (discard in geometry stage / extension
+    // gating), and its failure cascaded through this whole group:
+    // gCopyProgram after it never loaded, then login crashed in
+    // setBuffer with no bound shader (android9). Skip it on
+    // Android; the debug feature simply does not render.
+    if (false)
+#else
     if (success)
+#endif
     {
         for (S32 variant = 0; variant < NORMAL_DEBUG_SHADER_COUNT; ++variant)
         {

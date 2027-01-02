@@ -211,3 +211,21 @@ log when no shader is bound instead of fatal assert. Landscape
 locked (manifest sensorLandscape + SDL hint + activity; 3120x1440
 on device). Code 9 / 26.5.0-android9, installs over android8.
 Candidate -- phone verdict pending (shader groups, login screen).
+
+## Update 2027-01-02 (12): android10 mobile login + login crash fix
+
+Login screen displays and login succeeds on device (android9).
+android10: centered 800x300 two-column mobile login card
+(android/login/panel_login.xml overlaid at packaging; extraction
+stamp includes versionCode so upgrades re-extract), large touch
+targets, Log in fully visible, keyboard-resize shift in
+LLPanelLogin::reshape. Login crash fixed: geometry normal-debug
+shader failure cascaded through loadShadersInterface so
+gCopyProgram never loaded; bind() degraded to no program and
+LLVertexBuffer::setBuffer/setupVertexBuffer dereferenced the null
+bound shader (fault 0x38). Normal-debug skipped on Android;
+setBuffer/setupVertexBuffer/drawElements guard null bound shader.
+Also: first-run start-bitmap absence is not a load failure;
+camera preset copy creates destination dirs. Code 10 /
+26.5.0-android10, installs over android9. Candidate -- phone
+verdict pending (login layout, keyboard, world after login).

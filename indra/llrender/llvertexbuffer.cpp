@@ -785,6 +785,12 @@ void LLVertexBuffer::drawElements(U32 mode, const LLVector4a* pos, const LLVecto
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_VERTEX;
     llassert(LLGLSLShader::sCurBoundShaderPtr != NULL);
+#ifdef ANDROID
+    if (!LLGLSLShader::sCurBoundShaderPtr)
+    {
+        return; // failed-program degradation; see setBuffer()
+    }
+#endif
 
     STOP_GLERROR;
 
@@ -1680,6 +1686,17 @@ void LLVertexBuffer::setBuffer()
 
     // a shader must be bound
     llassert(LLGLSLShader::sCurBoundShaderPtr);
+#ifdef ANDROID
+    if (!LLGLSLShader::sCurBoundShaderPtr)
+    {
+        // bind() degraded a failed program to no program (see
+        // llglslshader.cpp); drawing with it is a no-op, not a
+        // null deref. android9 crashed here during login when
+        // gCopyProgram had never loaded.
+        LL_WARNS_ONCE("Shader") << "setBuffer with no bound shader; skipping" << LL_ENDL;
+        return;
+    }
+#endif
 
     U32 data_mask = LLGLSLShader::sCurBoundShaderPtr->mAttributeMask;
 
@@ -1716,6 +1733,12 @@ void LLVertexBuffer::setupVertexBuffer()
 {
     STOP_GLERROR;
     U8* base = nullptr;
+#ifdef ANDROID
+    if (!LLGLSLShader::sCurBoundShaderPtr)
+    {
+        return; // failed-program degradation; see setBuffer()
+    }
+#endif
 
     U32 data_mask = LLGLSLShader::sCurBoundShaderPtr->mAttributeMask;
 

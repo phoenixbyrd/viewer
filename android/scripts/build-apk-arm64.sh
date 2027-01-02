@@ -160,6 +160,12 @@ elif [ "${SL_BUILD_ASSETS:-1}" = 1 ]; then
     cp "$NV/featuretable_linux.txt" "$STAGE_DATA/"
     # ViewerInstall.cmake installs message_template.msg into app_settings/.
     cp "$ROOT/scripts/messages/message_template.msg" "$STAGE_DATA/app_settings/"
+    # Android mobile login layout overlay (centered touch card;
+    # desktop panel_login.xml is untouched in the tree). The
+    # extraction stamp includes versionCode, so an upgraded APK
+    # re-extracts and this replaces the old panel on device.
+    cp "$ROOT/android/login/panel_login.xml" \
+        "$STAGE_DATA/skins/default/xui/en/panel_login.xml"
     if [ -n "${SL_FONTS_DIR:-}" ]; then
         [ -d "$SL_FONTS_DIR" ] || fail "SL_FONTS_DIR not a directory: $SL_FONTS_DIR"
         cp -r "$SL_FONTS_DIR" "$STAGE_DATA/fonts"

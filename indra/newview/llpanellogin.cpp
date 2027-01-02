@@ -526,6 +526,36 @@ void LLPanelLogin::show(const LLRect &rect,
     gFocusMgr.setDefaultKeyboardFocus(sInstance);
 }
 
+void LLPanelLogin::reshape(S32 width, S32 height, bool called_from_parent)
+{
+    LLPanel::reshape(width, height, called_from_parent);
+#ifdef ANDROID
+    // Mobile login card is 300 UI units tall (android/login/
+    // panel_login.xml). When the soft keyboard resizes the window
+    // below that (adjustResize), shift the whole layout up by the
+    // deficit so password/start/Log in stay visible -- unless the
+    // username field has focus, in which case keep the top of the
+    // card (and that field) on screen.
+    const S32 card_height = 300;
+    if (height < card_height)
+    {
+        LLView* username = getChildView("username_combo", false);
+        bool username_focused = username && username->hasFocus();
+        if (!username_focused)
+        {
+            if (LLView* main_stack = getChildView("main_stack", false))
+            {
+                LLRect rect = main_stack->getRect();
+                const S32 deficit = card_height - height;
+                rect.mBottom += deficit;
+                rect.mTop += deficit;
+                main_stack->setRect(rect);
+            }
+        }
+    }
+#endif
+}
+
 //static
 void LLPanelLogin::reshapePanel()
 {
