@@ -598,3 +598,42 @@ android2 changes (Android-only guards; desktop untouched):
 Candidate only — not claimed fixed. Phone must confirm: status
 overlay + blue first frame, login screen appearance, and if still
 black, Download/secondlife.log now names the exact stopping point.
+
+## Addendum 2027-01-01 (7): android3 — main-thread registration deadlock
+
+James's android2 Download/secondlife.log (13 lines): extraction fine
+(1082 ms, settings/panel_login present), SDL_AppInit entered, then
+logcontrol.xml parse error, then final line
+`LLVersionInfo::getInstance() dispatching to main thread` — no crash,
+no window/GL milestone, init() never reached.
+
+Root cause (code-proven): llthread.cpp identified the viewer main
+thread by first caller of on_main_thread(). On Android libmain.so is
+loaded on the Java UI thread, whose static initializers can win that
+heuristic; the viewer runs on SDL's thread. LLVersionInfo construction
+in SDL_AppInit therefore dispatched via LLMainThreadTask/LLEventTimer
+to a main loop that had not started (init runs inside SDL_AppInit) and
+blocked on the future forever.
+
+android3 changes:
+- llthread.h/.cpp: register_main_thread() explicitly claims the role
+  (mutex-guarded id; first-caller heuristic kept as desktop fallback).
+  SDL_AppInit (Android) registers the SDL thread before any singleton
+  construction and logs on_main_thread + LLVersionInfo milestones.
+- logcontrol.xml: packaged file is byte-identical to valid upstream
+  (2321 bytes, sha256 verified in the APK data zip), so packaging is
+  not the cause; Java milestone now logs extracted size and the XML
+  parser logs expat error code/line/column/byte on Android to
+  distinguish truncated extraction from parser issues next log.
+- versionCode 3, 26.5.0-android3, same keystore — installs over
+  android2. APK 103,490,738 bytes, sha256
+  d6e6627af53360f8c83de4fac34b0baf0b676e53e059120da1ba49893d829404.
+  Verified: zipalign -P 16, apksigner v2+v3 cert d008587d…6092,
+  aapt2 badging label Second Life/icon/code 3, resources.arsc +
+  libmain.so + libc++_shared.so + viewer-data.zip Stored, 893
+  undefined dynamic symbols (Android system imports; --no-undefined
+  link), llcommon+newview 779/779 TUs compiled arm64.
+
+Candidate only — not claimed fixed. Phone must confirm log passes
+LLVersionInfo, reaches init()/window/GL milestones and login screen;
+if it stops later, Download/secondlife.log names the phase.

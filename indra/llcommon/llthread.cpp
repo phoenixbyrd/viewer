@@ -109,14 +109,41 @@ void set_thread_name(const char* threadName)
 namespace
 {
 
+    // The viewer main thread id. Historically identified by whichever
+    // thread reached main_thread() first -- true on desktop, where the
+    // process main thread runs viewer init before spawning workers, but
+    // false on Android: libmain.so is dlopen()ed on the Java UI thread
+    // (static initializers can reach on_main_thread() there), while the
+    // viewer runs on SDL's thread. register_main_thread() therefore
+    // lets the real main-loop thread claim the role explicitly; the
+    // first-caller heuristic remains only as the desktop fallback.
+    std::mutex& main_thread_mutex()
+    {
+        static std::mutex s_mutex;
+        return s_mutex;
+    }
+
+    LLThread::id_t& main_thread_id()
+    {
+        static LLThread::id_t s_thread_id;
+        return s_thread_id;
+    }
+
+    bool& main_thread_set()
+    {
+        static bool s_set = false;
+        return s_set;
+    }
+
     LLThread::id_t main_thread()
     {
-        // Using a function-static variable to identify the main thread
-        // requires that control reach here from the main thread before it
-        // reaches here from any other thread. We simply trust that whichever
-        // thread gets here first is the main thread.
-        static LLThread::id_t s_thread_id = LLThread::currentID();
-        return s_thread_id;
+        std::lock_guard<std::mutex> lock(main_thread_mutex());
+        if (!main_thread_set())
+        {
+            main_thread_id() = LLThread::currentID();
+            main_thread_set() = true;
+        }
+        return main_thread_id();
     }
 
 #if LL_WINDOWS
@@ -145,6 +172,13 @@ namespace
 LL_COMMON_API bool on_main_thread()
 {
     return (LLThread::currentID() == main_thread());
+}
+
+LL_COMMON_API void register_main_thread()
+{
+    std::lock_guard<std::mutex> lock(main_thread_mutex());
+    main_thread_id() = LLThread::currentID();
+    main_thread_set() = true;
 }
 
 LL_COMMON_API bool assert_main_thread()

@@ -480,6 +480,22 @@ S32 LLSDXMLParser::Impl::parse(std::istream& input, LLSD& data)
                 if (mEmitErrors)
                 {
                     LL_INFOS() << "LLSDXMLParser::Impl::parse: XML_STATUS_ERROR parsing:" << (char*)buffer << LL_ENDL;
+#if defined(ANDROID)
+                    // android2 log: logcontrol.xml (packaged byte-identical
+                    // to the valid upstream file) failed to parse with no
+                    // detail. Name the expat error so the next log
+                    // distinguishes truncated extraction from parser ABI.
+                    LL_INFOS() << "LLSDXMLParser::Impl::parse: expat error "
+                               << (int)XML_GetErrorCode(mParser) << " ("
+                               << XML_ErrorString(XML_GetErrorCode(mParser))
+                               << ") at line "
+                               << (long long)XML_GetCurrentLineNumber(mParser)
+                               << " column "
+                               << (long long)XML_GetCurrentColumnNumber(mParser)
+                               << " byte "
+                               << (long long)XML_GetCurrentByteIndex(mParser)
+                               << LL_ENDL;
+#endif
                 }
             }
             else

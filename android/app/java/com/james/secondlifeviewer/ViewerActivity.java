@@ -270,7 +270,12 @@ public class ViewerActivity extends SDLActivity {
                 + " settings_files.xml="
                 + new File(dataDir, "app_settings/settings_files.xml").exists()
                 + " panel_login.xml="
-                + new File(dataDir, "skins/default/xui/en/panel_login.xml").exists());
+                + new File(dataDir, "skins/default/xui/en/panel_login.xml").exists()
+                // android2: logcontrol.xml parse error on a packaged-valid
+                // file; log its extracted size (upstream: 2321 bytes) to
+                // rule truncated extraction in or out.
+                + " logcontrol.xml="
+                + new File(dataDir, "app_settings/logcontrol.xml").length());
         File filesDir = getFilesDir();
         File userDir = new File(filesDir, "userdata");
         File tmpDir = new File(getCacheDir(), "tmp");

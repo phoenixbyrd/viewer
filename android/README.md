@@ -144,3 +144,15 @@ Download/secondlife.log capturing Java milestones + all viewer/SDL
 log output + crash backtraces. Candidate — phone verdict pending;
 if still black, the log names where startup stopped. Details in
 audit addendum (6).
+
+## Update 2027-01-01 (7): android3 — main-thread deadlock candidate
+
+android2's log ended at `LLVersionInfo::getInstance() dispatching to
+main thread`: the Java UI thread had won llthread.cpp's first-caller
+main-thread heuristic at library load, so singleton construction on
+the SDL thread dispatched to a main loop that had not started.
+android3 registers the SDL thread as viewer main thread in
+SDL_AppInit before any singleton, logs the milestones, and adds
+logcontrol.xml size/expat-error diagnostics. Code 3, installs over
+android2. Candidate — phone verdict pending. Details in audit
+addendum (7).

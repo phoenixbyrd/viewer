@@ -38,6 +38,7 @@
 #include "llfindlocale.h"
 #include "llversioninfo.h"
 #include "llfocusmgr.h"
+#include "llthread.h" // register_main_thread() / on_main_thread()
 
 #include <exception>
 
@@ -197,6 +198,16 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
     sl_android_diag_init();
     sl_android_log("SDL_AppInit argc=%d argv0=%s", argc,
                    (argc > 0 && argv && argv[0]) ? argv[0] : "(null)");
+    // The SDL thread IS the viewer main thread. Claim the role before
+    // any singleton construction: libmain.so was loaded on the Java UI
+    // thread, whose static initializers can win llthread.cpp's
+    // first-caller main-thread heuristic -- then LLVersionInfo::
+    // getInstance() below dispatched construction via LLEventTimer to
+    // a main loop that had not started, deadlocking startup (android2
+    // log ended at "dispatching to main thread").
+    register_main_thread();
+    sl_android_log("registered SDL thread as viewer main thread; "
+                   "on_main_thread=%d", (int)on_main_thread());
     sl_android_status("Second Life\nStarting\u2026");
 #endif
     // Call Tracy first thing to have it allocate memory
@@ -216,6 +227,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 
     unsetenv( "LD_PRELOAD" ); // <FS:ND/> Get rid of any preloading, we do not want this to happen during startup of plugins.
 
+#if defined(ANDROID)
+    sl_android_log("constructing LLVersionInfo singleton (on_main_thread=%d)",
+                   (int)on_main_thread());
+#endif
     // This needs to be set as early as possible
     SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING, LLVersionInfo::getInstance()->getChannel().c_str());
     SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_VERSION_STRING, LLVersionInfo::getInstance()->getVersion().c_str());
@@ -226,6 +241,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
     SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_TYPE_STRING, "game");
 
 #if defined(ANDROID)
+    sl_android_log("LLVersionInfo ready: channel=%s version=%s",
+                   LLVersionInfo::getInstance()->getChannel().c_str(),
+                   LLVersionInfo::getInstance()->getVersion().c_str());
     sl_android_log("calling LLAppViewer::init()");
     sl_android_status("Second Life\nInitializing\u2026");
 #endif

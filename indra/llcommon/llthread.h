@@ -155,5 +155,16 @@ public:
 
 extern LL_COMMON_API bool assert_main_thread();
 extern LL_COMMON_API bool on_main_thread();
+// Explicitly register the calling thread as the viewer main thread,
+// overriding the first-caller heuristic in on_main_thread(). Needed on
+// Android, where libmain.so is loaded (and its static initializers run)
+// on the Java UI thread, but the viewer itself runs on SDL's thread:
+// without this, on_main_thread() can name the Java thread, and
+// LLSingleton construction on the SDL thread dispatches via
+// LLEventTimer to a main loop that has not started yet -- deadlocking
+// startup before LLAppViewer::init() is even reached. Call once, from
+// the thread that will run the viewer main loop, before any singleton
+// construction.
+extern LL_COMMON_API void register_main_thread();
 
 #endif // LL_LLTHREAD_H
