@@ -784,3 +784,60 @@ libmain.so + libc++_shared.so + viewer-data.zip Stored,
 --no-undefined link, 0 undefined symbols beyond Android system
 imports. Candidate only — phone must confirm landscape, no keyboard
 at startup, basic shaders load, login screen.
+
+## Update 2027-01-01 (10): android8 — implicit conversions + render targets
+
+android7 phone verdict: landscape + no startup keyboard fixed, basic
+shaders passed ("Loaded basic shaders"), then water shaders failed
+Adreno compile: implicit int->float conversions rejected in GLSL ES
+(environment/waterV.glsl clamp/calcAtmosphericVars; waterF.glsl
+`uniform float > const int`, clamp/min/sqrt overloads, int assigned
+to float), link failed, later bind() ASSERT (mProgramObject != 0)
+fatal. The log's extension list includes
+GL_EXT_shader_implicit_conversions.
+
+Fix: runtime-gated header. LLShaderMgr checks
+gGLManager.mGLExtensions once (logged); when present, shaders get
+"#version 310 es" + "#extension GL_EXT_shader_implicit_conversions
+: enable" as the first lines (extension is written against GLSL ES
+3.10 per Khronos spec; glslang only honors it at 310, verified).
+Extension table covers int/uint/ivec/uvec -> float/vec, binary
+operators and function overloading -- exactly the water errors.
+When absent, plain "#version 300 es" (unsupported :enable would
+itself error) and failed programs degrade in bind() (below).
+Also fixed: translator fragment-output pinning hit multiline
+function prototypes ("out vec3 specular);" got layout(location));
+paren-depth tracking added.
+
+bind() degradation (Android only): mProgramObject == 0 logs once
+per program, unbinds current program, returns -- no fatal assert;
+that feature renders nothing, startup continues.
+
+Render targets (same log: every addColorAttachment failed, "Unable
+to allocate screen buffer at any resolution"): GLES requires
+format/type matching the sized internal format; desktop passes
+GL_RGBA/GL_UNSIGNED_BYTE for GL_RGBA16F/GL_RGB10_A2/GL_RGB.
+android_es_texture_params maps to ES-valid pairs (RGBA16F->HALF_FLOAT,
+RGB10_A2->UNSIGNED_INT_2_10_10_10_REV, RGB->RGB8/RGB, RGBA->RGBA8,
+RGBA16->RGBA16F, R11F_G11F_B10F, R/RG variants), used in
+addColorAttachment + resize, with fmt/res/gl_error logged on failure.
+
+Harness: translator 219 shaders 214 clean / 5 known-blocked, both
+header modes. glslangValidator 16.7.0 standalone validation
+(android/gles/tests/validate_glslang.py, common defines + dummy
+main for includes): 165/219 clean without extension (32 files with
+implicit-conversion-class errors) -> 192/219 with 310+extension
+(7 files, mostly missing-include/define artifacts: diffuseLookup,
+HAS_NOISE, SMAA gating, samplerCubeArray known-blocked). Water
+class1 V/F glslang-clean with extension. Assembled-program and
+Adreno compile remain ground truth.
+
+android8: code 8, 26.5.0-android8, same key, installs over
+android7 (rollback kept). APK 103,507,122 bytes, sha256
+044b5f9e6380cdf4df5b72bc039f114fdfa556382c82302f11b4f3394f134acd.
+Verified: zipalign -P 16, apksigner v2+v3 cert d008587d...6092,
+aapt2 label Second Life/code 8/arm64-v8a, resources.arsc +
+libmain.so + libc++_shared.so + viewer-data.zip Stored,
+--no-undefined link. Candidate only -- phone must confirm log
+"GL_EXT_shader_implicit_conversions present", water shaders load,
+screen buffer allocates, login screen.

@@ -30,11 +30,36 @@ enum class LLGLESStage
 };
 
 // "#version 300 es\n" -- must be the first line of the shader.
-std::string ll_gles_version_line();
+// With implicit_conversions_extension, "#version 310 es\n":
+// GL_EXT_shader_implicit_conversions is written against GLSL ES
+// 3.10 (Khronos EXT_shader_implicit_conversions, Dependencies:
+// "OpenGL ES 3.1 and OpenGL ES Shading Language 3.10 are
+// required"), and strict compilers (glslang) only honor it there.
+// The extension is only advertised on ES 3.1+ contexts, so the
+// runtime gate in LLShaderMgr implies a 3.10-capable context.
+std::string ll_gles_version_line(bool implicit_conversions_extension = false);
 
 // Precision + compatibility defines injected after the version line
 // (via LLShaderMgr's extra_code block, i.e. before the shader body).
-std::string ll_gles_extra_code(LLGLESStage stage);
+// When implicit_conversions_extension is true (runtime-checked:
+// GL_EXT_shader_implicit_conversions present in GL_EXTENSIONS), the
+// first line enables that extension. Desktop GLSL implicitly
+// converts int/uint to float (and vec/ivec forms); GLSL ES 3.00
+// does not, and the corpus relies on it pervasively (e.g.
+// environment/waterF.glsl: `uniform float > const int`,
+// clamp/min/sqrt with int literals, int assigned to float -- all
+// rejected by the Adreno ES compiler in android7). The extension
+// restores exactly the desktop conversion rules. It must be the
+// first thing after #version: #extension directives have to occur
+// before any non-preprocessor tokens, and putting it ahead of the
+// precision statements keeps that unconditionally true.
+// When false (extension absent on the device), no #extension line
+// is emitted -- an unsupported extension with : enable is itself a
+// compile error on strict drivers -- and shaders relying on
+// implicit conversions may fail to compile; LLGLSLShader::bind()
+// degrades those programs instead of asserting (see llglslshader).
+std::string ll_gles_extra_code(LLGLESStage stage,
+                               bool implicit_conversions_extension = false);
 
 struct LLGLESTranslation
 {
@@ -71,12 +96,14 @@ private:
     bool mDeclaredFragColor = false;
     bool mDeclaredFragData = false;
     bool mInBlockComment = false;
+    int mParenDepth = 0; // >0 inside a multiline parameter list
     std::vector<std::string> mBlockers;
     std::vector<std::string> mNotes;
 };
 
 // Whole-shader convenience wrapper (header + body), used by tests.
-LLGLESTranslation ll_gles_translate(const std::string& source, LLGLESStage stage);
+LLGLESTranslation ll_gles_translate(const std::string& source, LLGLESStage stage,
+                                    bool implicit_conversions_extension = false);
 
 // Infer stage from a shader filename (…V.glsl/…F.glsl/…G.glsl);
 // anything else (…Util.glsl includes) defaults to Fragment.

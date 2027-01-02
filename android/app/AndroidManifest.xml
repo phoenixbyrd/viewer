@@ -23,8 +23,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.james.secondlifeviewer"
-    android:versionCode="7"
-    android:versionName="26.5.0-android7"
+    android:versionCode="8"
+    android:versionName="26.5.0-android8"
     android:installLocation="internalOnly">
 
     <uses-sdk

@@ -33,6 +33,87 @@
 LLRenderTarget* LLRenderTarget::sBoundTarget = NULL;
 U32 LLRenderTarget::sBytesAllocated = 0;
 
+#ifdef ANDROID
+namespace
+{
+// GLES 3.0 glTexImage2D requires the pixel format/type pair to
+// match the sized internal format exactly (desktop GL converts).
+// The desktop call sites pass GL_RGBA/GL_UNSIGNED_BYTE for every
+// attachment, which is invalid for e.g. GL_RGBA16F (screen buffer),
+// GL_RGB10_A2 (deferred normal) and GL_RGB (emissive) -- android7
+// log: every addColorAttachment failed, "Unable to allocate screen
+// buffer at any resolution". Map to the ES-valid pair, and to a
+// sized internal format where the desktop one is unsized/absent.
+void android_es_texture_params(U32 color_fmt, U32& internal_fmt,
+                               U32& pix_format, U32& pix_type)
+{
+    internal_fmt = color_fmt;
+    pix_format = GL_RGBA;
+    pix_type = GL_UNSIGNED_BYTE;
+    switch (color_fmt)
+    {
+    case GL_RGBA:
+        internal_fmt = GL_RGBA8;
+        break;
+    case GL_RGB:
+        internal_fmt = GL_RGB8;
+        pix_format = GL_RGB;
+        break;
+    case GL_RGB10_A2:
+        pix_type = GL_UNSIGNED_INT_2_10_10_10_REV;
+        break;
+    case GL_RGBA16F:
+        pix_type = GL_HALF_FLOAT;
+        break;
+    case GL_RGB16F:
+        pix_format = GL_RGB;
+        pix_type = GL_HALF_FLOAT;
+        break;
+    case GL_RGBA32F:
+        pix_type = GL_FLOAT;
+        break;
+    case GL_RGB32F:
+        pix_format = GL_RGB;
+        pix_type = GL_FLOAT;
+        break;
+    case GL_R11F_G11F_B10F:
+        pix_format = GL_RGB;
+        pix_type = GL_UNSIGNED_INT_10F_11F_11F_REV;
+        break;
+    case GL_RGBA16:
+        // Not ES 3.0 core (EXT_texture_norm16); half float keeps
+        // the precision intent and is color-renderable with
+        // EXT_color_buffer_float (present on Adreno; if absent the
+        // FBO completeness check will say so in the log).
+        internal_fmt = GL_RGBA16F;
+        pix_type = GL_HALF_FLOAT;
+        break;
+    case GL_RGB16:
+        internal_fmt = GL_RGB16F;
+        pix_format = GL_RGB;
+        pix_type = GL_HALF_FLOAT;
+        break;
+    case GL_R16F:
+        pix_format = GL_RED;
+        pix_type = GL_HALF_FLOAT;
+        break;
+    case GL_RG16F:
+        pix_format = GL_RG;
+        pix_type = GL_HALF_FLOAT;
+        break;
+    case GL_R8:
+        pix_format = GL_RED;
+        break;
+    case GL_RG8:
+        pix_format = GL_RG;
+        break;
+    default:
+        break;
+    }
+}
+} // namespace
+#endif // ANDROID
+
 void check_framebuffer_status()
 {
     if (gDebugGL)
@@ -87,7 +168,13 @@ void LLRenderTarget::resize(U32 resx, U32 resy)
     for (U32 i = 0; i < mTex.size(); ++i)
     { //resize color attachments
         gGL.getTexUnit(0)->bindManual(mUsage, mTex[i]);
+#ifdef ANDROID
+        U32 internal_fmt, pix_format, pix_type;
+        android_es_texture_params(mInternalFormat[i], internal_fmt, pix_format, pix_type);
+        LLImageGL::setManualImage(LLTexUnit::getInternalType(mUsage), 0, internal_fmt, mResX, mResY, pix_format, pix_type, NULL, false);
+#else
         LLImageGL::setManualImage(LLTexUnit::getInternalType(mUsage), 0, mInternalFormat[i], mResX, mResY, GL_RGBA, GL_UNSIGNED_BYTE, NULL, false);
+#endif
         sBytesAllocated += pix_diff*4;
     }
 
@@ -231,12 +318,30 @@ bool LLRenderTarget::addColorAttachment(U32 color_fmt)
 
     {
         clear_glerror();
+#ifdef ANDROID
+        U32 internal_fmt, pix_format, pix_type;
+        android_es_texture_params(color_fmt, internal_fmt, pix_format, pix_type);
+        LLImageGL::setManualImage(LLTexUnit::getInternalType(mUsage), 0, internal_fmt, mResX, mResY, pix_format, pix_type, NULL, false);
+        GLenum alloc_error = glGetError();
+        if (alloc_error != GL_NO_ERROR)
+        {
+            LL_WARNS() << "Could not allocate color buffer for render target."
+                << " color_fmt=0x" << std::hex << color_fmt
+                << " internal=0x" << internal_fmt
+                << " format=0x" << pix_format << " type=0x" << pix_type
+                << " res=" << std::dec << mResX << "x" << mResY
+                << " gl_error=0x" << std::hex << alloc_error << std::dec
+                << LL_ENDL;
+            return false;
+        }
+#else
         LLImageGL::setManualImage(LLTexUnit::getInternalType(mUsage), 0, color_fmt, mResX, mResY, GL_RGBA, GL_UNSIGNED_BYTE, NULL, false);
         if (glGetError() != GL_NO_ERROR)
         {
             LL_WARNS() << "Could not allocate color buffer for render target." << LL_ENDL;
             return false;
         }
+#endif
     }
 
     sBytesAllocated += mResX*mResY*4;

@@ -27,6 +27,7 @@
 #include "linden_common.h"
 #ifdef ANDROID
 #include <algorithm>
+#include <set>
 #endif
 
 #include "llglslshader.h"
@@ -1175,6 +1176,39 @@ void LLGLSLShader::bind()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_SHADER;
 
+#ifdef ANDROID
+    if (mProgramObject == 0)
+    {
+        // Program failed to compile/link (e.g. a shader the GLES
+        // compiler rejects). Desktop asserts here, which killed
+        // startup in android7 when the water program failed. On
+        // Android degrade honestly: log once per program, unbind
+        // any current program so draws with this shader are GL
+        // no-ops rather than silently using the previous program,
+        // and let startup continue. The failed feature renders
+        // nothing; everything else keeps working.
+        static std::set<std::string> sLoggedFailedBinds;
+        if (sLoggedFailedBinds.insert(mName).second)
+        {
+            LL_WARNS("Shader") << "bind() on failed shader program '"
+                << mName << "' (mProgramObject == 0); skipping bind, "
+                << "this feature will not render" << LL_ENDL;
+        }
+        if (sCurBoundShader != 0)
+        {
+            if (sCurBoundShaderPtr)
+            {
+                sCurBoundShaderPtr->readProfileQuery();
+            }
+            LLVertexBuffer::unbind();
+            glUseProgram(0);
+            sCurBoundShader = 0;
+            sCurBoundShaderPtr = NULL;
+        }
+        mUniformsDirty = false;
+        return;
+    }
+#endif
     llassert_always(mProgramObject != 0);
 
     gGL.flush();

@@ -55,7 +55,16 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "usage: %s <shader-dir> [--verbose]\n", argv[0]);
         return 2;
     }
-    bool verbose = argc > 2 && std::string(argv[2]) == "--verbose";
+    bool verbose = false;
+    bool implicit_conversions = false;
+    fs::path emit_dir;
+    for (int i = 2; i < argc; ++i)
+    {
+        std::string arg = argv[i];
+        if (arg == "--verbose") verbose = true;
+        else if (arg == "--implicit-conversions") implicit_conversions = true;
+        else if (arg == "--emit" && i + 1 < argc) emit_dir = argv[++i];
+    }
     fs::path root = argv[1];
 
     std::vector<fs::path> files;
@@ -74,12 +83,29 @@ int main(int argc, char** argv)
     {
         std::string rel = fs::relative(f, root).string();
         LLGLESStage stage = ll_gles_stage_for_filename(rel);
-        LLGLESTranslation t = ll_gles_translate(readFile(f), stage);
+        LLGLESTranslation t = ll_gles_translate(readFile(f), stage,
+                                                implicit_conversions);
 
-        // Structural invariants on every translation.
+        if (!emit_dir.empty())
+        {
+            fs::path out = emit_dir / rel;
+            fs::create_directories(out.parent_path());
+            std::ofstream os(out, std::ios::binary);
+            os << t.source;
+        }
+
+        // Structural invariants on every translation. The only
+        // #extension allowed is the implicit-conversions enable,
+        // immediately after #version (before precision/defines).
+        const std::string ext_line =
+            "#version 310 es\n"
+            "#extension GL_EXT_shader_implicit_conversions : enable\n";
         bool structural_ok =
-            t.source.rfind("#version 300 es\n", 0) == 0
-            && t.source.find("\n#extension") == std::string::npos
+            t.source.rfind(implicit_conversions ? "#version 310 es\n"
+                                                : "#version 300 es\n", 0) == 0
+            && (implicit_conversions
+                    ? t.source.rfind(ext_line, 0) == 0
+                    : t.source.find("\n#extension") == std::string::npos)
             && t.source.find("texture2D(") == std::string::npos
             && t.source.find("gl_FragColor") == std::string::npos;
         if (!structural_ok)

@@ -186,3 +186,15 @@ Chromium toolchain), so not bundled/faked — drop-in wiring is in
 (Java detection + SDL EGL/OpenGL library hints + logging), plan and
 evidence in audit addendum (8). Code 5, installs over android4.
 Candidate — phone verdict pending.
+
+## Update 2027-01-01 (10): android8 candidate
+
+Water-shader implicit int->float failures fixed via runtime-gated
+GL_EXT_shader_implicit_conversions ("#version 310 es" + extension
+enable when advertised, logged once; plain 300 es otherwise).
+Failed programs degrade in bind() instead of fatal assert.
+Render-target attachments use ES-valid format/type pairs
+(RGBA16F/RGB10_A2/RGB etc.). Translator harness 214/219 clean both
+modes; glslang standalone 165 -> 192 clean with extension.
+Code 8 / 26.5.0-android8, installs over android7. Candidate --
+phone verdict pending (water load, screen buffer, login).

@@ -601,8 +601,30 @@ GLuint LLShaderMgr::loadShaderFile(const std::string& filename, S32 & shader_lev
         : (type == GL_GEOMETRY_SHADER) ? LLGLESStage::Geometry
         : LLGLESStage::Fragment;
     LLGLESShaderTranslator gles_translator(gles_stage);
-    shader_code_text[shader_code_count++] = strdup(ll_gles_version_line().c_str());
-    extra_code_text[extra_code_count++] = strdup(ll_gles_extra_code(gles_stage).c_str());
+    // Desktop GLSL implicitly converts int->float; GLSL ES does
+    // not, and the corpus relies on it (water shaders failed on
+    // Adreno in android7). GL_EXT_shader_implicit_conversions
+    // restores the desktop rules; enable it only when the driver
+    // actually advertises it (an unsupported : enable is itself a
+    // compile error). mGLExtensions is populated by
+    // LLGLManager::initGL/reloadExtensionsString before pipeline
+    // shader loading. Logged once so secondlife.log proves which
+    // path a device took.
+    static int sImplicitConversions = -1;
+    if (sImplicitConversions < 0)
+    {
+        sImplicitConversions =
+            gGLManager.mGLExtensions.contains("GL_EXT_shader_implicit_conversions") ? 1 : 0;
+        LL_INFOS("ShaderLoading") << "GLES3: GL_EXT_shader_implicit_conversions "
+            << (sImplicitConversions ? "present; enabling in shader header"
+                                     : "ABSENT; implicit int->float shaders may fail")
+            << " (" << gGLManager.mGLExtensions.size() << " extensions known)"
+            << LL_ENDL;
+    }
+    shader_code_text[shader_code_count++] = strdup(
+        ll_gles_version_line(sImplicitConversions == 1).c_str());
+    extra_code_text[extra_code_count++] = strdup(
+        ll_gles_extra_code(gles_stage, sImplicitConversions == 1).c_str());
 #else
 
     if (major_version == 1 && minor_version < 30)

@@ -102,14 +102,22 @@ std::string stripComments(const std::string& line)
 
 } // namespace
 
-std::string ll_gles_version_line()
+std::string ll_gles_version_line(bool implicit_conversions_extension)
 {
-    return "#version 300 es\n";
+    return implicit_conversions_extension ? "#version 310 es\n"
+                                          : "#version 300 es\n";
 }
 
-std::string ll_gles_extra_code(LLGLESStage stage)
+std::string ll_gles_extra_code(LLGLESStage stage,
+                               bool implicit_conversions_extension)
 {
     std::string code;
+    if (implicit_conversions_extension)
+    {
+        // Must precede every non-preprocessor token (precision
+        // statements included); see llgles.h.
+        code += "#extension GL_EXT_shader_implicit_conversions : enable\n";
+    }
     code += "#define LL_GLES3 1\n";
     // Fragment shaders have no default float precision in ES;
     // vertex shaders default to highp but stating it is harmless.
@@ -335,7 +343,11 @@ std::string LLGLESShaderTranslator::translateLine(const std::string& raw)
         // Function parameters (`out float nl,`) contain '(' or ','
         // before any ';' and are excluded by requiring a trailing ';'
         // and no '(' in the code portion.
-        if (trimmed.rfind("out ", 0) == 0
+        // mParenDepth excludes multiline function prototypes whose
+        // last parameter line looks like a declaration
+        // ("    out vec3 specular);").
+        if (mParenDepth == 0
+            && trimmed.rfind("out ", 0) == 0
             && trimmed.find('(') == std::string::npos
             && trimmed.find(',') == std::string::npos
             && !trimmed.empty() && trimmed.back() == ';')
@@ -360,13 +372,20 @@ std::string LLGLESShaderTranslator::translateLine(const std::string& raw)
     }
 
     (void)changed;
+    for (char ch : code)
+    {
+        if (ch == '(') ++mParenDepth;
+        else if (ch == ')' && mParenDepth > 0) --mParenDepth;
+    }
     return prefix + out + "\n";
 }
 
-LLGLESTranslation ll_gles_translate(const std::string& source, LLGLESStage stage)
+LLGLESTranslation ll_gles_translate(const std::string& source, LLGLESStage stage,
+                                    bool implicit_conversions_extension)
 {
     LLGLESTranslation result;
-    result.source = ll_gles_version_line() + ll_gles_extra_code(stage);
+    result.source = ll_gles_version_line(implicit_conversions_extension)
+        + ll_gles_extra_code(stage, implicit_conversions_extension);
     LLGLESShaderTranslator translator(stage);
     size_t pos = 0;
     while (pos < source.size())
