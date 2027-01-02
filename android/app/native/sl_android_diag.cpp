@@ -14,6 +14,7 @@
 #include <unwind.h>
 
 #include <dlfcn.h>
+#include <ucontext.h>
 #include <jni.h>
 #include <SDL3/SDL.h>
 
@@ -49,7 +50,7 @@ _Unwind_Reason_Code backtrace_cb(struct _Unwind_Context* ctx, void* arg)
     return _URC_NO_REASON;
 }
 
-void crash_handler(int sig, siginfo_t* info, void* /*uctx*/)
+void crash_handler(int sig, siginfo_t* info, void* uctx)
 {
     char buf[256];
     int len = snprintf(buf, sizeof(buf),
@@ -57,6 +58,41 @@ void crash_handler(int sig, siginfo_t* info, void* /*uctx*/)
                        sig, strsignal(sig),
                        info ? info->si_addr : nullptr, (int)getpid());
     if (len > 0) write_all(STDERR_FILENO, buf, (size_t)len);
+
+    // android5's backtrace contained only this handler (symbolicated
+    // libmain.so+0x3b19554 = crash_handler itself): _Unwind_Backtrace
+    // from a signal handler does not cross the signal frame here.
+    // The faulting PC/LR come from ucontext — print those first,
+    // module-relative so they symbolicate with llvm-addr2line.
+#if defined(__aarch64__)
+    if (uctx)
+    {
+        ucontext_t* uc = (ucontext_t*)uctx;
+        void* pcs[2] = {(void*)uc->uc_mcontext.pc,
+                         (void*)uc->uc_mcontext.regs[30]}; // pc, lr
+        const char* names[2] = {"fault_pc", "fault_lr"};
+        for (int i = 0; i < 2; ++i)
+        {
+            Dl_info di{};
+            if (pcs[i] && dladdr(pcs[i], &di) && di.dli_fbase)
+            {
+                len = snprintf(buf, sizeof(buf),
+                               "[sl_android] %s %p %s+0x%lx %s\n",
+                               names[i], pcs[i],
+                               di.dli_fname ? di.dli_fname : "?",
+                               (unsigned long)((uintptr_t)pcs[i] -
+                                               (uintptr_t)di.dli_fbase),
+                               di.dli_sname ? di.dli_sname : "");
+            }
+            else
+            {
+                len = snprintf(buf, sizeof(buf), "[sl_android] %s %p\n",
+                               names[i], pcs[i]);
+            }
+            if (len > 0) write_all(STDERR_FILENO, buf, (size_t)len);
+        }
+    }
+#endif
 
     BacktraceState state{};
     _Unwind_Backtrace(backtrace_cb, &state);

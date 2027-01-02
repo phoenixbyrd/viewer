@@ -501,32 +501,73 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
 
 #ifdef ANDROID
     {
+        // android3/4/5 all segfaulted here (fault_addr=0), not in
+        // SDL_GL_MakeCurrent: in this codebase gl* names are
+        // function POINTERS (llglheaders.h extern PFNGL*PROC glGetString;
+        // llgl.cpp defines them nullptr and loads them in
+        // LLGLManager::initGL, which runs after createContext returns).
+        // Calling glGetString/glViewport/glClear* directly here was a
+        // call through a null pointer. Load local copies through SDL
+        // and null-check every one.
+        sl_android_log("createContext: MakeCurrent section done; "
+                       "loading local GL entry points");
+        typedef const unsigned char* (*sl_glGetString_t)(unsigned int);
+        typedef void (*sl_glViewport_t)(int, int, int, int);
+        typedef void (*sl_glClearColor_t)(float, float, float, float);
+        typedef void (*sl_glClear_t)(unsigned int);
+        sl_glGetString_t p_glGetString =
+            (sl_glGetString_t)SDL_GL_GetProcAddress("glGetString");
+        sl_glViewport_t p_glViewport =
+            (sl_glViewport_t)SDL_GL_GetProcAddress("glViewport");
+        sl_glClearColor_t p_glClearColor =
+            (sl_glClearColor_t)SDL_GL_GetProcAddress("glClearColor");
+        sl_glClear_t p_glClear =
+            (sl_glClear_t)SDL_GL_GetProcAddress("glClear");
+        sl_android_log("createContext: GL entry points glGetString=%p "
+                       "glViewport=%p glClearColor=%p glClear=%p",
+                       (void*)p_glGetString, (void*)p_glViewport,
+                       (void*)p_glClearColor, (void*)p_glClear);
         int win_w = 0, win_h = 0, pix_w = 0, pix_h = 0;
         SDL_GetWindowSize(mWindow, &win_w, &win_h);
         SDL_GetWindowSizeInPixels(mWindow, &pix_w, &pix_h);
+        auto gl_str = [&](unsigned int name) -> const char* {
+            if (!p_glGetString) return "(no glGetString)";
+            const unsigned char* s = p_glGetString(name);
+            return s ? (const char*)s : "(null)";
+        };
         sl_android_log("window created: %dx%d (pixels %dx%d) flags=0x%x "
                        "driver=%s GL_VENDOR=%s GL_RENDERER=%s GL_VERSION=%s "
                        "GLSL=%s",
                        win_w, win_h, pix_w, pix_h,
                        (unsigned)SDL_GetWindowFlags(mWindow),
                        SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "(null)",
-                       glGetString(GL_VENDOR) ? (const char*)glGetString(GL_VENDOR) : "(null)",
-                       glGetString(GL_RENDERER) ? (const char*)glGetString(GL_RENDERER) : "(null)",
-                       glGetString(GL_VERSION) ? (const char*)glGetString(GL_VERSION) : "(null)",
-                       glGetString(GL_SHADING_LANGUAGE_VERSION) ? (const char*)glGetString(GL_SHADING_LANGUAGE_VERSION) : "(null)");
+                       gl_str(GL_VENDOR), gl_str(GL_RENDERER),
+                       gl_str(GL_VERSION),
+                       gl_str(GL_SHADING_LANGUAGE_VERSION));
         sl_android_status("Second Life\nLoading\u2026");
         // Prove the surface swaps: one visible frame immediately, so
         // a later black screen means rendering, not presentation.
+        sl_android_log("createContext: showing window");
         SDL_ShowWindow(mWindow);
-        glViewport(0, 0, pix_w, pix_h);
-        glClearColor(0.04f, 0.10f, 0.20f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        if (p_glViewport) p_glViewport(0, 0, pix_w, pix_h);
+        if (p_glClearColor) p_glClearColor(0.04f, 0.10f, 0.20f, 1.0f);
+        if (p_glClear) p_glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        sl_android_log("createContext: cleared; swapping");
         SDL_GL_SwapWindow(mWindow);
         sl_android_log("first frame swapped (clear)");
         int profile = 0, major = 0, minor = 0;
         SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &profile);
         SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, &major);
         SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, &minor);
+        // Actual (post-creation) depth/stencil: the pre-creation
+        // SDL_GL_GetAttribute log showed 0/0, which is SDL's
+        // not-yet-created answer, not the request (24/8 above).
+        int depth = -1, stencil = -1;
+        SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &depth);
+        SDL_GL_GetAttribute(SDL_GL_STENCIL_SIZE, &stencil);
+        sl_android_log("createContext: actual GL attrs profile=0x%x "
+                       "version=%d.%d depth=%d stencil=%d",
+                       profile, major, minor, depth, stencil);
         LL_INFOS() << "Android GL context: profile=0x" << std::hex << profile << std::dec
                    << " version=" << major << "." << minor << LL_ENDL;
         if (profile != SDL_GL_CONTEXT_PROFILE_ES || major < 3)
@@ -666,6 +707,9 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
     }
 
     SDL_StartTextInput(mWindow);
+#if defined(ANDROID)
+    sl_android_log("createContext: returning true");
+#endif
     return true;
 }
 

@@ -692,3 +692,36 @@ undefined dynamic symbols (Android system imports; --no-undefined
 link), llwindow+newview 696/696 TUs. Candidate only — phone must
 confirm createContext passes to window/GL + login screen; if it
 crashes, the log now has relative offsets + EGL state.
+
+## Addendum 2027-01-01 (9): android6 — null GL function pointers
+
+James's android5 log: MakeCurrent skip worked, then SIGSEGV
+fault_addr=0, only frame libmain.so+0x3b19554. Symbolicating that
+offset against the exact android5 unstripped libmain.so gives
+crash_handler itself — _Unwind_Backtrace from the signal handler
+never crossed the signal frame, so the faulting frame was lost.
+
+Root cause, from code: in this codebase gl* names are function
+POINTERS (llglheaders.h: extern PFNGLGETSTRINGPROC glGetString;
+llgl.cpp defines them nullptr, loaded by LLGLManager::initGL after
+createContext returns). The Android block added in android2 called
+glGetString/glViewport/glClearColor/glClear directly inside
+createContext — a call through a null pointer. That was the
+android3/4/5 segfault all along, not SDL_GL_MakeCurrent (android4's
+log simply had no milestone between MakeCurrent and the crash).
+
+Fix: load local copies via SDL_GL_GetProcAddress, null-check each,
+milestone every step after MakeCurrent through first swap and
+createContext return; crash handler now prints ucontext fault PC/LR
+module-relative. Pre-creation depth/stencil=0 in the android5 log
+was SDL's not-yet-created GetAttribute answer; actual post-creation
+values now logged (request remains 24/8).
+
+android6: code 6, 26.5.0-android6, same keystore, installs over
+android5 (rollback kept). APK 103,494,834 bytes, sha256
+4d015cbcae383c2a8a15af78e74ff94141545e77d9f631d001f6ae9523ebc9c6.
+Verified: zipalign -P 16, apksigner v2+v3 cert d008587d...6092,
+aapt2 label Second Life/icon/code 6, resources.arsc + libmain.so +
+libc++_shared.so + viewer-data.zip Stored, llwindow+newview
+696/696 TUs, --no-undefined link. Candidate only — phone must
+confirm window/GL milestones, first frame, login screen.
