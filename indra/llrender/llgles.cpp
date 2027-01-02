@@ -224,6 +224,119 @@ void LLGLESShaderTranslator::scanForBlockers(const std::string& code)
         addBlocker("shader storage buffer block (ES 3.1)");
 }
 
+
+// Rewrite integer-literal bounds in clamp()/min()/max() calls to
+// float literals. Adreno's ES compiler rejects clamp(float, int,
+// int) even with GL_EXT_shader_implicit_conversions enabled
+// (windlight/atmosphericsFuncs.glsl clamp(pow(...), -100000,
+// 100000), folded into waterV -- the android8 water failure), and
+// GLSL ES forbids redeclaring built-in names, so overloads are not
+// an option (glslang: "'clamp' : function name is redeclaration").
+// clamp(): both bounds are converted unless the first argument is
+// syntactically int (clamp(int(...), 0, 255) stays int). min/max():
+// only when the first argument contains a float literal, so
+// min(i, 14) stays int.
+std::string floatifyClampBounds(const std::string& line)
+{
+    std::string out;
+    size_t i = 0;
+    while (i < line.size())
+    {
+        size_t found = std::string::npos;
+        std::string fname;
+        for (const char* name : { "clamp", "min", "max" })
+        {
+            size_t pos = line.find(name, i);
+            if (pos != std::string::npos
+                && (found == std::string::npos || pos < found)
+                && (pos == 0 || (!isIdentChar(line[pos - 1]) && line[pos - 1] != '.')))
+            {
+                size_t after = pos + std::string(name).size();
+                if (after < line.size()
+                    && (line[after] == '(' || line[after] == ' ' || line[after] == '\t'))
+                {
+                    found = pos;
+                    fname = name;
+                }
+            }
+        }
+        if (found == std::string::npos)
+        {
+            out += line.substr(i);
+            break;
+        }
+        size_t open = line.find('(', found);
+        if (open == std::string::npos)
+        {
+            out += line.substr(i);
+            break;
+        }
+        // Find matching close paren and top-level commas.
+        int depth = 0;
+        size_t close = std::string::npos;
+        std::vector<size_t> commas;
+        for (size_t j = open; j < line.size(); ++j)
+        {
+            if (line[j] == '(') ++depth;
+            else if (line[j] == ')')
+            {
+                if (--depth == 0) { close = j; break; }
+            }
+            else if (line[j] == ',' && depth == 1)
+                commas.push_back(j);
+        }
+        if (close == std::string::npos)
+        {
+            out += line.substr(i);
+            break;
+        }
+        std::vector<std::string> args;
+        size_t prev = open + 1;
+        for (size_t c : commas)
+        {
+            args.push_back(line.substr(prev, c - prev));
+            prev = c + 1;
+        }
+        args.push_back(line.substr(prev, close - prev));
+        std::string first = trim(args.empty() ? "" : args[0]);
+        bool first_is_int = first.rfind("int(", 0) == 0
+            || first.rfind("int (", 0) == 0;
+        bool first_has_float = false;
+        for (size_t k = 0; k + 1 < first.size(); ++k)
+            if (std::isdigit(static_cast<unsigned char>(first[k]))
+                && first[k + 1] == '.')
+                first_has_float = true;
+        bool convert = (fname == "clamp" && !first_is_int)
+            || (fname != "clamp" && first_has_float);
+        if (convert)
+        {
+            for (size_t a = 1; a < args.size(); ++a)
+            {
+                std::string t = trim(args[a]);
+                size_t lead = args[a].find_first_not_of(" \t");
+                bool neg = !t.empty() && t[0] == '-';
+                std::string digits = neg ? t.substr(1) : t;
+                bool all_digits = !digits.empty()
+                    && digits.find_first_not_of("0123456789") == std::string::npos;
+                if (all_digits && lead != std::string::npos)
+                {
+                    args[a] = args[a].substr(0, lead) + t + ".0"
+                        + args[a].substr(lead + t.size());
+                }
+            }
+        }
+        out += line.substr(i, open + 1 - i);
+        for (size_t a = 0; a < args.size(); ++a)
+        {
+            if (a) out += ",";
+            out += args[a];
+        }
+        out += ")";
+        i = close + 1;
+    }
+    return out;
+}
+
 std::string LLGLESShaderTranslator::translateLine(const std::string& raw)
 {
     std::string line = raw;
@@ -297,6 +410,8 @@ std::string LLGLESShaderTranslator::translateLine(const std::string& raw)
         out = replaceWord(out, "varying", "out", &changed);
     else if (mStage == LLGLESStage::Fragment)
         out = replaceWord(out, "varying", "in", &changed);
+
+    out = floatifyClampBounds(out);
 
     // Reserved word in ES 3.00 used as an identifier (SMAA).
     out = replaceWord(out, "sample", "ll_sample", &changed);

@@ -657,6 +657,16 @@ void LLViewerShaderMgr::setShaders()
     {
         LL_WARNS() << "Failed to load water shaders." << LL_ENDL;
         llassert(loaded);
+#ifdef ANDROID
+        // Do not cascade: desktop gates every later group on
+        // `loaded`, so one failed water program meant effects,
+        // interface (the UI/login program), object and deferred
+        // shaders never even attempted to load, and the first UI
+        // flush had no bound program (android8 fatal). On Android
+        // each group loads independently; failed programs degrade
+        // at bind() and only their feature renders nothing.
+        loaded = true;
+#endif
     }
 
     if (loaded)
@@ -670,6 +680,9 @@ void LLViewerShaderMgr::setShaders()
         {
             LL_WARNS() << "Failed to load effects shaders." << LL_ENDL;
             llassert(loaded);
+#ifdef ANDROID
+            loaded = true; // see water cascade note above
+#endif
         }
     }
 
@@ -684,6 +697,9 @@ void LLViewerShaderMgr::setShaders()
         {
             LL_WARNS() << "Failed to load interface shaders." << LL_ENDL;
             llassert(loaded);
+#ifdef ANDROID
+            loaded = true; // see water cascade note above
+#endif
         }
     }
 
@@ -706,15 +722,34 @@ void LLViewerShaderMgr::setShaders()
         }
         else
         {
+#ifdef ANDROID
+            // Interface/UI shaders are already loaded by this
+            // point, so the login screen can still display even
+            // if object/avatar/deferred programs fail on GLES.
+            // Degrade those features instead of dying in init.
+            LL_WARNS() << "Failed to load object shaders; "
+                << "continuing without them on Android." << LL_ENDL;
+            loaded = true;
+#else
             // SHOULD NOT BE POSSIBLE
             // Hardware skinning not possible, neither is deferred rendering
             // but both are a hard requirement, viewer will crash without them
             LL_ERRS() << "Failed to load object shaders, cannot continue." << LL_ENDL;
+#endif
         }
     }
 
     llassert(loaded);
     loaded = loaded && loadShadersDeferred();
+#ifdef ANDROID
+    if (!loaded)
+    {
+        LL_WARNS() << "Failed to load deferred shaders; "
+            << "continuing on Android (deferred features degraded)."
+            << LL_ENDL;
+        loaded = true;
+    }
+#endif
     llassert(loaded);
 
     if (!LLAppViewer::instance()->isSecondInstance())

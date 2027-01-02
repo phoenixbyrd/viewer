@@ -841,3 +841,68 @@ libmain.so + libc++_shared.so + viewer-data.zip Stored,
 --no-undefined link. Candidate only -- phone must confirm log
 "GL_EXT_shader_implicit_conversions present", water shaders load,
 screen buffer allocates, login screen.
+
+## Addendum 2027-01-02 (9): android9 display audit
+
+James: "Audit everything, let's clear all bugs preventing it from
+displaying. Locked to landscape mode as well." android8 log/screenshot
+evidence: landscape 3120x1440, no keyboard at startup, extension
+enabled, basic shaders loaded, waterF fixed, waterV 1 error
+(clamp line 392), water link failed, LUT program failed, pipeline
+init completed, init() returned 1, SDL_AppIterate #2 bind() on
+failed program '' skipped, then LLRender::flush ASSERT
+sCurBoundShaderPtr != nullptr fatal.
+
+Root chain: clamp(pow(haze_glow, glow.z), -100000, 100000) in
+windlight/atmosphericsFuncs.glsl (folded into waterV) is rejected
+by Adreno even with GL_EXT_shader_implicit_conversions. GLSL ES
+forbids redeclaring built-ins (glslang verified), so the translator
+now rewrites integer-literal clamp bounds to float literals
+(min/max only with a float-literal first arg; int cases like
+min(i,14) and clamp(int(...),0,255) preserved). Water failure then
+cascaded in setShaders: `loaded=false` gated effects/interface/
+object/deferred, so gUIProgram never loaded (empty name in bind
+log) and first UI flush had no bound program. Android now loads
+each shader group independently (water/effects/interface failures
+reset loaded; object/deferred failures degrade with a warning
+instead of LL_ERRS), and LLRender::flush drops queued geometry
+with a once-only log when no shader is bound instead of the fatal
+assert. LUT failure was a cascade consequence (deferred program
+never loaded), addressed by the same decoupling.
+
+Audit table (display path):
+- SDL_AppInit/initWindow/window/GL: OK on device (3120x1440
+  landscape, ES 3.2 Adreno 750, first clear swapped).
+- Orientation: locked landscape in manifest (sensorLandscape),
+  SDL_HINT_ORIENTATIONS="LandscapeLeft LandscapeRight", and
+  ViewerActivity request; screenshot landscape, no portrait path.
+- Keyboard: only on text-field focus (android7); none in shot.
+- Basic shaders: loaded. Water: clamp fixed above. Interface/UI
+  (uiV/uiF): glslang-clean standalone; now actually reached via
+  cascade decoupling. Effects/object/deferred: same.
+- Render targets: ES format pairs (android8); no screen-buffer
+  failure in android8 log.
+- Fonts/login assets: dialog text renders; panel_login.xml and
+  settings present in extracted data; system-font-path warnings
+  are noise (bundled fonts used).
+- Noise/deferred, not display blockers: GL ERROR 1281 entering
+  first loadShaderFile (leftover, cleared by the check itself),
+  logcontrol.xml expat EOF abort (packaged file valid upstream),
+  colors.xml/settings_install.xml missing (optional user files),
+  feature-list warnings (Class0/Low masks), emoji file, proxy
+  config, voice unavailable fallback.
+- Harness: translator 219 shaders 214 clean / 5 known-blocked;
+  glslang standalone with extension 192/219 clean (remaining
+  mostly missing-include/define/indexed artifacts + known
+  blocked); clamp rewrite verified in emitted atmosphericsFuncs
+  (-100000.0/100000.0) with int cases preserved.
+
+android9: code 9, 26.5.0-android9, same key, installs over
+android8 (rollback kept). APK 103,515,314 bytes, sha256
+eed44652503d7051961852a4b7781566c56fdb3cd34b4495f1ba5a413b346198.
+Verified: zipalign -P 16, apksigner v2+v3 cert d008587d...6092,
+aapt2 label Second Life + icon/code 9/arm64-v8a, resources.arsc +
+libmain.so + libc++_shared.so + viewer-data.zip Stored,
+--no-undefined link, llrender+newview 708/708 TUs. Candidate --
+phone must confirm water/interface/object/deferred shader groups
+load (or degrade named), first display_startup frame, login screen.

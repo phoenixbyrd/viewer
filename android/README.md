@@ -198,3 +198,16 @@ Render-target attachments use ES-valid format/type pairs
 modes; glslang standalone 165 -> 192 clean with extension.
 Code 8 / 26.5.0-android8, installs over android7. Candidate --
 phone verdict pending (water load, screen buffer, login).
+
+## Update 2027-01-02 (11): android9 display audit
+
+Water clamp(float,int,int) rejected by Adreno despite implicit-
+conversions extension: translator rewrites integer-literal clamp
+bounds to float literals (int cases preserved; built-in
+redeclaration is illegal in ES). setShaders cascade decoupled on
+Android so one failed group no longer blocks interface/UI/object/
+deferred loading; LLRender::flush drops geometry with a once-only
+log when no shader is bound instead of fatal assert. Landscape
+locked (manifest sensorLandscape + SDL hint + activity; 3120x1440
+on device). Code 9 / 26.5.0-android9, installs over android8.
+Candidate -- phone verdict pending (shader groups, login screen).

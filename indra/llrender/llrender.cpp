@@ -1495,7 +1495,30 @@ void LLRender::flush()
     if (mCount > 0)
     {
         LL_PROFILE_ZONE_SCOPED_CATEGORY_PIPELINE;
+#ifdef ANDROID
+        if (LLGLSLShader::sCurBoundShaderPtr == nullptr)
+        {
+            // No program bound: either a failed program was bound
+            // (bind() degrades and unbinds, android8) or the UI
+            // program never loaded because an earlier shader group
+            // failed (android8 cascade). Desktop asserts fatally
+            // here, which killed the first login frame. Drop the
+            // queued geometry instead; the feature that needed the
+            // missing program renders nothing, startup continues.
+            static bool sLoggedNoShaderFlush = false;
+            if (!sLoggedNoShaderFlush)
+            {
+                sLoggedNoShaderFlush = true;
+                LL_WARNS("Render") << "flush() with no bound shader; "
+                    << "dropping " << mCount << " queued vertices "
+                    << "(further occurrences not logged)" << LL_ENDL;
+            }
+            mCount = 0;
+            return;
+        }
+#else
         llassert_always(LLGLSLShader::sCurBoundShaderPtr != nullptr);
+#endif
 
         if (!mUIOffset.empty())
         {
