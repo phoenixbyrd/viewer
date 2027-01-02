@@ -334,6 +334,22 @@ public class ViewerActivity extends SDLActivity {
             // cwd is already correct before libmain.so loads; if not,
             // the native hook chdirs before LLDir is constructed.
             Os.setenv("SL_VIEWER_DATA_DIR", dataDir.getAbsolutePath(), true);
+            // ANGLE (GLES-over-Vulkan) drop-in, android5: if ANGLE
+            // libraries are bundled in the APK native lib dir, publish
+            // their paths so native init_sdl() points SDL's EGL/OpenGL
+            // library hints at ANGLE instead of the device driver.
+            // Absent (current builds), native EGL is used.
+            String nativeDir = getApplicationInfo().nativeLibraryDir;
+            File angleEgl = new File(nativeDir, "libEGL_angle.so");
+            File angleGles = new File(nativeDir, "libGLESv2_angle.so");
+            if (angleEgl.exists() && angleGles.exists()) {
+                Os.setenv("SL_ANGLE_EGL", angleEgl.getAbsolutePath(), true);
+                Os.setenv("SL_ANGLE_GLES", angleGles.getAbsolutePath(), true);
+                logLine("ANGLE libraries bundled: " + angleEgl
+                        + " / " + angleGles);
+            } else {
+                logLine("ANGLE not bundled; native EGL/GLES");
+            }
             boolean chdirOk = tryReflectiveChdir(dataDir.getAbsolutePath());
             Log.i(TAG, "Viewer data dir: " + dataDir
                     + ", user dir: " + userDir

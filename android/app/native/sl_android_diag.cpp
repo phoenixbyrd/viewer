@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <unwind.h>
 
+#include <dlfcn.h>
 #include <jni.h>
 #include <SDL3/SDL.h>
 
@@ -61,8 +62,25 @@ void crash_handler(int sig, siginfo_t* info, void* /*uctx*/)
     _Unwind_Backtrace(backtrace_cb, &state);
     for (int i = 0; i < state.count; ++i)
     {
-        len = snprintf(buf, sizeof(buf), "[sl_android]   #%02d pc %p\n",
-                       i, state.frames[i]);
+        // Relative offset + module so frames symbolicate with
+        // llvm-addr2line against the unstripped libmain.so kept
+        // locally (android4's absolute pcs were useless).
+        Dl_info info{};
+        if (dladdr(state.frames[i], &info) && info.dli_fbase)
+        {
+            len = snprintf(buf, sizeof(buf),
+                           "[sl_android]   #%02d pc %p %s+0x%lx %s\n",
+                           i, state.frames[i],
+                           info.dli_fname ? info.dli_fname : "?",
+                           (unsigned long)((uintptr_t)state.frames[i] -
+                                           (uintptr_t)info.dli_fbase),
+                           info.dli_sname ? info.dli_sname : "");
+        }
+        else
+        {
+            len = snprintf(buf, sizeof(buf), "[sl_android]   #%02d pc %p\n",
+                           i, state.frames[i]);
+        }
         if (len > 0) write_all(STDERR_FILENO, buf, (size_t)len);
     }
     write_all(STDERR_FILENO,

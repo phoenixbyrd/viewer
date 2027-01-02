@@ -171,3 +171,18 @@ all secondlife* duplicates deleted (James). Also: user-settings
 absolute-path doubling fixed, texture.entries parent recreated,
 UniqueID from hashed ANDROID_ID. Code 4, installs over android3.
 Candidate — phone verdict pending.
+
+## Update 2027-01-01 (9): android5 — MakeCurrent crash candidate; ANGLE evaluated
+
+android4 crashed instantly: SIGSEGV in the redundant
+SDL_GL_MakeCurrent after successful SDL_GL_CreateContext (which
+already makes the context current internally in SDL). android5
+skips that call when SDL reports the pair current, logs GL attrs +
+EGL state, pumps events for surface readiness, retries otherwise,
+and crash backtraces now carry module+relative offsets. ANGLE
+(GLES-over-Vulkan) pursued per James: no pinned prebuilt exists
+(google/angle + Pojav fork: zero releases; Android build needs the
+Chromium toolchain), so not bundled/faked — drop-in wiring is in
+(Java detection + SDL EGL/OpenGL library hints + logging), plan and
+evidence in audit addendum (8). Code 5, installs over android4.
+Candidate — phone verdict pending.

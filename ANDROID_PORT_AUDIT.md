@@ -637,3 +637,58 @@ android3 changes:
 Candidate only — not claimed fixed. Phone must confirm log passes
 LLVersionInfo, reaches init()/window/GL milestones and login screen;
 if it stops later, Download/secondlife.log names the phase.
+
+## Addendum 2027-01-01 (8): android4 MakeCurrent crash -> android5; ANGLE/Vulkan evaluation
+
+James's android4 log: single Download/secondlife.log worked; init
+reached createContext, SDL_CreateWindowWithProperties OK (1024x738,
+OPENGL property set), SDL_GL_CreateContext OK (ES 3.0 profile,
+depth24/stencil8, no MSAA requested), then SIGSEGV fault_addr=0 in
+the redundant SDL_GL_MakeCurrent, backtrace absolute pcs only.
+
+Diagnosis: SDL's EGL CreateContext already makes the context current
+internally (SDL_EGL_CreateContext calls SDL_EGL_MakeCurrent and fails
+creation if that fails) and SDL_GL_CreateContext records the pair as
+current, so the viewer's second MakeCurrent should early-return in
+SDL_GL_MakeCurrent. On device it evidently did not (TLS
+current-tracking mismatch and/or device EGL driver crash on the
+repeated eglMakeCurrent). android5: skip the redundant call when SDL
+reports this window/context current (logging current window/context,
+EGL display/context/surface, egl_error, window flags, and the exact
+GL attributes requested); otherwise retry MakeCurrent with event
+pumping (surface readiness) up to 50x100ms. SDL_PumpEvents before
+window creation. Crash handler now prints module + relative offset
+(dladdr) so frames symbolicate against unstripped libmain.so.
+
+ANGLE (GLES-over-Vulkan), James asked to pursue it: evaluated, NOT
+bundled in android5 — no clean source exists this pass. Evidence:
+google/angle and PojavLauncherTeam/angle both have zero GitHub
+releases (no pinned prebuilt arm64 libEGL/libGLESv2 to bundle);
+upstream ANGLE DevSetup states building ANGLE for Android is heavily
+dependent on the Chromium toolchain (depot_tools/gclient/GN/ninja,
+Chromium checkout for Android), a multi-GB sync+build, not a pinned
+tarball like every other dep here. Wiring is ready drop-in:
+ViewerActivity detects libEGL_angle.so/libGLESv2_angle.so in the
+native lib dir and publishes $SL_ANGLE_EGL/$SL_ANGLE_GLES; init_sdl
+sets SDL_HINT_EGL_LIBRARY/SDL_HINT_OPENGL_LIBRARY from them (SDL
+3.2.24 supports both) and logs ANGLE vs native EGL; GL vendor/
+renderer strings already logged after context creation will prove
+which implementation loaded. Remaining work to actually ship ANGLE:
+(1) build ANGLE arm64 Vulkan backend from a pinned commit via
+Chromium toolchain (or find a legitimate pinned prebuilt + license),
+(2) rename/soname-patch libs to *_angle, (3) relink libmain.so
+without DT_NEEDED system libEGL/libGLESv3 and route direct gl*/egl*
+calls through ANGLE proc addresses, otherwise viewer GL calls bypass
+ANGLE even if SDL uses it, (4) verify renderer string shows
+ANGLE/Vulkan on device. Native Vulkan renderer rewrite: out of scope.
+
+android5: code 5, 26.5.0-android5, same keystore, installs over
+android4 (rollback kept). APK 103,490,738 bytes, sha256
+d38ce61735bab9db18bdb8360f94248755c4db81db24d4511319fbec87f6c585.
+Verified: zipalign -P 16, apksigner v2+v3 cert d008587d...6092,
+aapt2 label Second Life/icon/code 5/arm64-v8a, resources.arsc +
+libmain.so + libc++_shared.so + viewer-data.zip Stored, 892
+undefined dynamic symbols (Android system imports; --no-undefined
+link), llwindow+newview 696/696 TUs. Candidate only — phone must
+confirm createContext passes to window/GL + login screen; if it
+crashes, the log now has relative offsets + EGL state.

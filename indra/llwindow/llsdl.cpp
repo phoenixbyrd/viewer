@@ -24,6 +24,7 @@
  * $/LicenseInfo$
  */
 
+#include <cstdlib>
 #include <initializer_list>
 #include <list>
 
@@ -106,6 +107,41 @@ void init_sdl(const std::string& app_name)
     {
         SDL_SetHint(std::get<0>(hint), std::get<1>(hint));
     }
+
+#if defined(ANDROID)
+    // ANGLE (GLES-over-Vulkan) drop-in, android5: if ANGLE libraries
+    // are bundled in the APK (libEGL_angle.so / libGLESv2_angle.so in
+    // the native lib dir), ViewerActivity publishes their paths as
+    // $SL_ANGLE_EGL / $SL_ANGLE_GLES and SDL is pointed at them via
+    // its EGL/OpenGL library hints, so SDL's EGL calls go to ANGLE's
+    // Vulkan backend instead of the device EGL/GLES driver. Absent
+    // the libraries (current builds: no clean pinned ANGLE prebuilt
+    // exists — see audit addendum), native EGL is used and logged.
+    // NOTE: libmain.so still DT_NEEDEDs system libEGL/libGLESv3 for
+    // the viewer's direct gl*/egl* calls; fully routing those through
+    // ANGLE requires the relink/proc-address work in the audit plan.
+    {
+        const char* angle_egl = getenv("SL_ANGLE_EGL");
+        const char* angle_gles = getenv("SL_ANGLE_GLES");
+        if (angle_egl && *angle_egl)
+        {
+            SDL_SetHint(SDL_HINT_EGL_LIBRARY, angle_egl);
+            LL_INFOS() << "ANGLE: SDL EGL library -> " << angle_egl
+                       << LL_ENDL;
+        }
+        if (angle_gles && *angle_gles)
+        {
+            SDL_SetHint(SDL_HINT_OPENGL_LIBRARY, angle_gles);
+            LL_INFOS() << "ANGLE: SDL OpenGL library -> " << angle_gles
+                       << LL_ENDL;
+        }
+        if (!angle_egl && !angle_gles)
+        {
+            LL_INFOS() << "ANGLE: not bundled; using native EGL/GLES"
+                       << LL_ENDL;
+        }
+    }
+#endif
 
     std::initializer_list<std::tuple<uint32_t, char const*, bool>> initList=
             {

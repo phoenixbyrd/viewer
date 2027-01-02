@@ -44,6 +44,7 @@
 #include "llgamecontrol.h"
 #if defined(ANDROID)
 #include "sl_android_diag.h"
+#include <EGL/egl.h>
 #endif
 
 #if LL_LINUX
@@ -367,6 +368,30 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, gHiDPISupport);
 
 #if defined(ANDROID)
+    // android5: log the exact attribute set requested, and pump the
+    // SDL event queue once before window creation so any pending
+    // Android surface lifecycle events settle first (init runs inside
+    // SDL_AppInit, before the normal event pump ever runs).
+    {
+        int v = -1;
+        SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &v);
+        int profile = v; v = -1;
+        SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, &v);
+        int major = v; v = -1;
+        SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, &v);
+        int minor = v; v = -1;
+        SDL_GL_GetAttribute(SDL_GL_DEPTH_SIZE, &v);
+        int depth = v; v = -1;
+        SDL_GL_GetAttribute(SDL_GL_STENCIL_SIZE, &v);
+        int stencil = v; v = -1;
+        SDL_GL_GetAttribute(SDL_GL_MULTISAMPLESAMPLES, &v);
+        sl_android_log("createContext: GL attrs requested profile=0x%x "
+                       "version=%d.%d depth=%d stencil=%d msaa=%d "
+                       "doublebuffer=1 share=%d",
+                       profile, major, minor, depth, stencil, v,
+                       SDL_GL_GetCurrentContext() ? 1 : 0);
+    }
+    SDL_PumpEvents();
     sl_android_log("createContext: calling SDL_CreateWindowWithProperties");
 #endif
     mWindow = SDL_CreateWindowWithProperties(props);
@@ -405,14 +430,74 @@ bool LLWindowSDL::createContext(int x, int y, int width, int height, int bits, b
     }
 
 #if defined(ANDROID)
-    sl_android_log("createContext: calling SDL_GL_MakeCurrent");
-#endif
+    // android4 crashed (SIGSEGV, fault_addr=0) in the redundant
+    // SDL_GL_MakeCurrent immediately after a successful
+    // SDL_GL_CreateContext. SDL's EGL CreateContext already makes the
+    // new context current internally (SDL_EGL_CreateContext calls
+    // SDL_EGL_MakeCurrent and fails creation if that fails), and
+    // SDL_GL_CreateContext records window/context as current — so a
+    // second MakeCurrent with the same pair is supposed to be an
+    // early-return no-op in SDL_GL_MakeCurrent. It evidently was not
+    // on device (TLS current-tracking mismatch or driver crash on the
+    // repeated eglMakeCurrent). Do not re-issue it when SDL already
+    // reports this window/context current; log the evidence either
+    // way, and if it is NOT current, retry with event pumping so a
+    // not-yet-ready Android surface can settle.
+    {
+        SDL_Window* cur_win = SDL_GL_GetCurrentWindow();
+        SDL_GLContext cur_ctx = SDL_GL_GetCurrentContext();
+        sl_android_log("createContext: after CreateContext current "
+                       "window=%p context=%p (ours window=%p context=%p) "
+                       "egl_display=%p egl_context=%p egl_surface=%p "
+                       "egl_error=0x%x window_flags=0x%x",
+                       (void*)cur_win, (void*)cur_ctx,
+                       (void*)mWindow, (void*)mContext,
+                       (void*)eglGetCurrentDisplay(),
+                       (void*)eglGetCurrentContext(),
+                       (void*)eglGetCurrentSurface(EGL_DRAW),
+                       (unsigned)eglGetError(),
+                       (unsigned)SDL_GetWindowFlags(mWindow));
+        if (cur_win == mWindow && cur_ctx == mContext)
+        {
+            sl_android_log("createContext: context already current; "
+                           "skipping redundant SDL_GL_MakeCurrent");
+        }
+        else
+        {
+            bool current = false;
+            for (int attempt = 0; attempt < 50 && !current; ++attempt)
+            {
+                sl_android_log("createContext: SDL_GL_MakeCurrent "
+                               "attempt %d", attempt);
+                current = SDL_GL_MakeCurrent(mWindow, mContext);
+                if (!current)
+                {
+                    sl_android_log("createContext: MakeCurrent failed: "
+                                   "%s (egl_error=0x%x); pumping events",
+                                   SDL_GetError(),
+                                   (unsigned)eglGetError());
+                    SDL_PumpEvents();
+                    SDL_Delay(100);
+                }
+            }
+            if (!current)
+            {
+                LL_WARNS() << "Failed to make context current. SDL: "
+                           << SDL_GetError() << LL_ENDL;
+                setupFailure("GL Context failed to set current failure",
+                             "Error", OSMB_OK);
+                return false;
+            }
+        }
+    }
+#else
     if (!SDL_GL_MakeCurrent(mWindow, mContext))
     {
         LL_WARNS() << "Failed to make context current. SDL: " << SDL_GetError() << LL_ENDL;
         setupFailure("GL Context failed to set current failure", "Error", OSMB_OK);
         return false;
     }
+#endif
 
 #ifdef ANDROID
     {
